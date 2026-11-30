@@ -1,9 +1,21 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
+import { supabase } from "@/lib/supabase";
 
-// 자주 사용하는 대표 제품 프리셋 목록입니다.
-const DEFAULT_PRESETS = [
+// 제품 정보 타입 정의 (TypeScript)
+interface ProductItem {
+  id?: string;
+  name: string;
+  item: string;
+  unit: string;
+  qty: string;
+  gw: string;
+  created_at?: string;
+}
+
+// Supabase DB 연결 전 또는 오프라인 상태일 때 사용할 기본 제품 목록
+const DEFAULT_PRESETS: ProductItem[] = [
   {
     name: "기본라벨 (P-CELL 솔루션)",
     item: "P-CELL SOLUTI\nON ESSENCE_\nDJ",
@@ -63,37 +75,176 @@ export default function SquareLabelMakerPage() {
   // 5. 제품명 세 줄 사이의 간격(Gap) 픽셀 상태 (기본 24px로 큼직하고 시원하게 배치)
   const [itemLineGap, setItemLineGap] = useState<number>(24);
 
-  // 6. 잔량 박스 모드 설정 (카툰박스 잔량 스티커용 기능)
-  const [isRemainingBox, setIsRemainingBox] = useState(false);
-  const [remainingBadgeText, setRemainingBadgeText] = useState("[잔량]");
-
-  // 7. 화면 미리보기 및 인쇄 기준 크기: 완벽한 1:1 정사각형 460px 고정
+  // 6. 화면 미리보기 및 인쇄 기준 크기: 완벽한 1:1 정사각형 460px 고정
   const PREVIEW_SIZE = 460;
 
-  // 8. 인쇄 출력 매수 설정 (기본 1장)
+  // 7. 인쇄 출력 매수 설정 (기본 1장)
   const [printCopies, setPrintCopies] = useState<number>(1);
 
-  // 9. 잔량 수량 간편 계산기 상태
-  const [totalProduced, setTotalProduced] = useState<string>("");
-  const [boxCapacity, setBoxCapacity] = useState<string>("60");
-
-  // 10. 인쇄 미리보기 전용 모달 상태
+  // 8. 인쇄 미리보기 전용 모달 상태
   const [showPrintPreviewModal, setShowPrintPreviewModal] = useState<boolean>(false);
   const [showGuideLines, setShowGuideLines] = useState<boolean>(true);
+
+  // 9. 제품 데이터베이스(Supabase) 연동 상태
+  const [products, setProducts] = useState<ProductItem[]>(DEFAULT_PRESETS);
+  const [selectedProductIndex, setSelectedProductIndex] = useState<number>(0);
+  const [isLoadingProducts, setIsLoadingProducts] = useState<boolean>(false);
+
+  // 10. 새 제품 등록 모달 및 입력 폼 상태
+  const [showAddProductModal, setShowAddProductModal] = useState<boolean>(false);
+  const [newProductName, setNewProductName] = useState<string>("");
+  const [newItemText, setNewItemText] = useState<string>("");
+  const [newUnitText, setNewUnitText] = useState<string>("3mlx5ea/BOX");
+  const [newQtyText, setNewQtyText] = useState<string>("60 BOX");
+  const [newGwText, setNewGwText] = useState<string>("8.5KG");
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+
+  // Supabase 데이터베이스에서 제품 목록 불러오기 함수
+  const fetchProducts = async () => {
+    setIsLoadingProducts(true);
+    try {
+      const { data, error } = await supabase
+        .from("products")
+        .select("*")
+        .order("created_at", { ascending: true });
+
+      if (error) {
+        console.warn("Supabase 제품 목록 불러오기 알림:", error.message);
+        // Supabase 테이블이 아직 없거나 권한 문제일 경우 기본 프리셋 유지
+      } else if (data && data.length > 0) {
+        setProducts(data);
+      }
+    } catch (err) {
+      console.error("데이터 조회 중 예외 발생:", err);
+    } finally {
+      setIsLoadingProducts(false);
+    }
+  };
+
+  // 컴포넌트 첫 화면 로딩 시 제품 목록 불러오기
+  useEffect(() => {
+    fetchProducts();
+  }, []);
 
   // 브라우저 인쇄 창 호출 함수
   const handlePrint = () => {
     window.print();
   };
 
-  // 프리셋 선택 시 해당 제품의 정보를 한 번에 채워 넣는 함수
-  const handleSelectPreset = (index: number) => {
-    const selected = DEFAULT_PRESETS[index];
+  // 제품 선택 드롭다운에서 선택 시 해당 제품의 정보를 라벨에 채워 넣는 함수
+  const handleSelectProduct = (index: number) => {
+    setSelectedProductIndex(index);
+    const selected = products[index];
     if (selected) {
       setItemText(selected.item);
       setUnitText(selected.unit);
       setQtyText(selected.qty);
       setGwText(selected.gw);
+    }
+  };
+
+  // 새 제품을 Supabase DB에 등록하고 목록을 갱신하는 함수
+  const handleCreateProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!newProductName.trim()) {
+      alert("제품명을 입력해 주세요 (예: P-CELL 솔루션).");
+      return;
+    }
+    if (!newItemText.trim()) {
+      alert("1. 제품명(ITEM)에 들어갈 텍스트를 입력해 주세요.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const newProductData = {
+        name: newProductName.trim(),
+        item: newItemText.trim(),
+        unit: newUnitText.trim() || "3mlx5ea/BOX",
+        qty: newQtyText.trim() || "60 BOX",
+        gw: newGwText.trim() || "8.5KG",
+      };
+
+      // 1) Supabase에 저장 시도
+      const { data, error } = await supabase
+        .from("products")
+        .insert([newProductData])
+        .select();
+
+      if (error) {
+        console.error("Supabase 저장 오류:", error);
+        // DB 테이블이 준비되지 않았더라도 화면 목록에 즉시 추가하여 바로 쓸 수 있도록 지원
+        const localProduct: ProductItem = {
+          ...newProductData,
+          id: `local-${Date.now()}`,
+        };
+        const updatedList = [...products, localProduct];
+        setProducts(updatedList);
+        setSelectedProductIndex(updatedList.length - 1);
+        setItemText(localProduct.item);
+        setUnitText(localProduct.unit);
+        setQtyText(localProduct.qty);
+        setGwText(localProduct.gw);
+        alert(`제품 [${newProductName}] 등록이 완료되었습니다! (임시 로컬 적용)`);
+      } else if (data && data.length > 0) {
+        // DB 저장 성공 시 목록 다시 불러오기
+        await fetchProducts();
+        // 등록한 새 제품 정보로 라벨 내용 즉시 변경
+        setItemText(newProductData.item);
+        setUnitText(newProductData.unit);
+        setQtyText(newProductData.qty);
+        setGwText(newProductData.gw);
+        alert(`새 제품 [${newProductName}] 등록이 데이터베이스에 안전하게 저장되었습니다!`);
+      }
+
+      // 모달 닫기 및 폼 초기화
+      setShowAddProductModal(false);
+      setNewProductName("");
+      setNewItemText("");
+      setNewUnitText("3mlx5ea/BOX");
+      setNewQtyText("60 BOX");
+      setNewGwText("8.5KG");
+    } catch (err) {
+      console.error("제품 등록 처리 중 오류:", err);
+      alert("제품 등록 중 오류가 발생했습니다. 다시 시도해 주세요.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // 제품 삭제 함수 (Supabase DB 및 로컬 목록에서 삭제)
+  const handleDeleteProduct = async (product: ProductItem, index: number) => {
+    const confirmDelete = confirm(`정말로 [${product.name}] 제품을 삭제하시겠습니까?`);
+    if (!confirmDelete) return;
+
+    try {
+      if (product.id && !product.id.startsWith("local-")) {
+        const { error } = await supabase
+          .from("products")
+          .delete()
+          .eq("id", product.id);
+
+        if (error) {
+          alert(`제품 삭제 실패: ${error.message}`);
+          return;
+        }
+      }
+
+      // 화면 목록에서 제거
+      const updatedList = products.filter((_, idx) => idx !== index);
+      setProducts(updatedList.length > 0 ? updatedList : DEFAULT_PRESETS);
+      setSelectedProductIndex(0);
+      if (updatedList.length > 0) {
+        setItemText(updatedList[0].item);
+        setUnitText(updatedList[0].unit);
+        setQtyText(updatedList[0].qty);
+        setGwText(updatedList[0].gw);
+      }
+      alert(`[${product.name}] 제품이 성공적으로 삭제되었습니다.`);
+    } catch (err) {
+      console.error("제품 삭제 오류:", err);
+      alert("제품 삭제 처리 중 오류가 발생했습니다.");
     }
   };
 
@@ -110,33 +261,7 @@ export default function SquareLabelMakerPage() {
     setLabelFontSize(26);
     setContentFontSize(40);
     setItemLineGap(24);
-    setIsRemainingBox(false);
-  };
-
-  // 잔량 계산 도우미 실행 함수
-  const handleCalculateRemaining = () => {
-    const total = parseInt(totalProduced, 10);
-    const capacity = parseInt(boxCapacity, 10);
-
-    if (isNaN(total) || isNaN(capacity) || capacity <= 0) {
-      alert("총 생산량과 박스당 수량을 올바른 숫자로 입력해 주세요.");
-      return;
-    }
-
-    const fullBoxes = Math.floor(total / capacity);
-    const remainder = total % capacity;
-
-    if (remainder === 0) {
-      alert(`총 ${fullBoxes}개의 정규 박스가 나오며, 잔량 박스는 없습니다 (딱 떨어집니다).`);
-    } else {
-      const confirmApply = confirm(
-        `정규 박스: ${fullBoxes}박스\n잔량 박스: 1박스 (${remainder}개 남음)\n\n잔량 스티커 라벨로 수량(${remainder} BOX)을 자동 입력할까요?`
-      );
-      if (confirmApply) {
-        setIsRemainingBox(true);
-        setQtyText(`${remainder} BOX`);
-      }
-    }
+    setSelectedProductIndex(0);
   };
 
   // 실물 서식 기준 100% 일치 라벨 테이블 렌더링 함수
@@ -157,9 +282,7 @@ export default function SquareLabelMakerPage() {
       gw:   Math.round(tableInnerH * 0.175), // 77px
     };
 
-    // ─────────────────────────────────────────────
     // 공통 셀 스타일: 좌측 항목명 열 (ITEM, UNIT, Q'TY, G/W)
-    // ─────────────────────────────────────────────
     const leftCellStyle: React.CSSProperties = {
       border: "1.5px solid #000000",
       textAlign: "center",
@@ -170,7 +293,7 @@ export default function SquareLabelMakerPage() {
       letterSpacing: "0.5px",
       backgroundColor: "#ffffff",
       padding: "4px 2px",
-      overflow: "hidden",   // 글자 넘침 방지
+      overflow: "hidden", // 글자 넘침 방지
     };
 
     // 좌측 항목명 input 공통 스타일 (메인·모달 동일하게 사용)
@@ -211,7 +334,6 @@ export default function SquareLabelMakerPage() {
           {/* 1행: ITEM (제품명) - 절대 px 높이로 고정 */}
           <tr style={{ height: `${rowH.item}px`, maxHeight: `${rowH.item}px` }}>
             <td style={leftCellStyle}>
-              {/* 모달·메인 모두 input 사용 → 박스 모델 완전 동일 보장. 모달은 readOnly로 편집 차단 */}
               <input
                 type="text"
                 value={itemLabel}
@@ -229,7 +351,7 @@ export default function SquareLabelMakerPage() {
                 fontWeight: "900",
                 fontSize: `${contentFontSize}px`,
                 color: "#000000",
-                overflow: "hidden",   // 글자 크기가 커져도 셀 경계 안에서 클리핑
+                overflow: "hidden", // 글자 크기가 커져도 셀 경계 안에서 클리핑
               }}
             >
               {/* 3줄 사이 위아래 간격(gap)을 정확하게 적용하는 flex 컨테이너 */}
@@ -306,7 +428,7 @@ export default function SquareLabelMakerPage() {
 
           {/* 3행: Q'TY (수량) - 절대 px 높이로 고정 */}
           <tr style={{ height: `${rowH.qty}px`, maxHeight: `${rowH.qty}px` }}>
-            <td style={{ ...leftCellStyle, backgroundColor: "#ffffff" }}>
+            <td style={leftCellStyle}>
               <input
                 type="text"
                 value={qtyLabel}
@@ -323,7 +445,7 @@ export default function SquareLabelMakerPage() {
                 padding: "4px 10px",
                 fontWeight: "900",
                 fontSize: `${contentFontSize}px`,
-                color: isRemainingBox ? "#ea580c" : "#000000",
+                color: "#000000",
                 overflow: "hidden",
               }}
             >
@@ -339,7 +461,7 @@ export default function SquareLabelMakerPage() {
                   background: "transparent",
                   fontWeight: "900",
                   fontSize: `${contentFontSize}px`,
-                  color: isRemainingBox ? "#ea580c" : "#000000",
+                  color: "#000000",
                   fontFamily: "inherit",
                   padding: 0,
                   cursor: isModal ? "default" : "text",
@@ -371,7 +493,6 @@ export default function SquareLabelMakerPage() {
                 overflow: "hidden",
               }}
             >
-              {/* G/W 값도 모달·메인 모두 input 사용 → 완전히 동일한 박스 모델 */}
               <input
                 type="text"
                 value={gwText}
@@ -548,31 +669,93 @@ export default function SquareLabelMakerPage() {
             </button>
           </div>
 
-          {/* 1. 자주 쓰는 제품 선택 드롭다운 */}
-          <div style={{ marginBottom: "1.25rem" }}>
-            <label style={{ display: "block", fontSize: "0.85rem", fontWeight: "600", color: "#475569", marginBottom: "0.4rem" }}>
-              📋 자주 쓰는 제품 불러오기
-            </label>
-            <select
-              onChange={(e) => handleSelectPreset(Number(e.target.value))}
-              defaultValue="0"
-              style={{
-                width: "100%",
-                padding: "0.65rem 0.85rem",
-                borderRadius: "0.5rem",
-                border: "1px solid #cbd5e1",
-                fontSize: "0.95rem",
-                backgroundColor: "#f8fafc",
-                color: "#1e293b",
-                cursor: "pointer",
-              }}
-            >
-              {DEFAULT_PRESETS.map((preset, idx) => (
-                <option key={idx} value={idx}>
-                  {preset.name}
-                </option>
-              ))}
-            </select>
+          {/* 1. 자주 쓰는 제품 선택 및 신규 제품 등록 영역 */}
+          <div
+            style={{
+              padding: "1rem",
+              backgroundColor: "#f8fafc",
+              border: "1px solid #e2e8f0",
+              borderRadius: "0.75rem",
+              marginBottom: "1.25rem",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
+              <label style={{ fontSize: "0.88rem", fontWeight: "700", color: "#334155" }}>
+                📋 자주 쓰는 제품 불러오기
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowAddProductModal(true)}
+                style={{
+                  padding: "0.35rem 0.75rem",
+                  backgroundColor: "#2563eb",
+                  color: "#ffffff",
+                  border: "none",
+                  borderRadius: "0.4rem",
+                  fontSize: "0.8rem",
+                  fontWeight: "700",
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "0.3rem",
+                  boxShadow: "0 2px 5px rgba(37,99,235,0.25)",
+                }}
+              >
+                <span>➕</span>
+                <span>새 제품 등록</span>
+              </button>
+            </div>
+
+            <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+              <select
+                value={selectedProductIndex}
+                onChange={(e) => handleSelectProduct(Number(e.target.value))}
+                style={{
+                  flex: 1,
+                  padding: "0.65rem 0.85rem",
+                  borderRadius: "0.5rem",
+                  border: "1px solid #cbd5e1",
+                  fontSize: "0.95rem",
+                  backgroundColor: "#ffffff",
+                  color: "#1e293b",
+                  cursor: "pointer",
+                  fontWeight: "600",
+                }}
+              >
+                {products.map((product, idx) => (
+                  <option key={product.id || idx} value={idx}>
+                    {product.name}
+                  </option>
+                ))}
+              </select>
+
+              {/* 현재 선택된 제품 삭제 버튼 (기본 1번째 기본라벨 제외) */}
+              {products.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => handleDeleteProduct(products[selectedProductIndex], selectedProductIndex)}
+                  title="선택된 제품 삭제"
+                  style={{
+                    padding: "0.65rem 0.75rem",
+                    backgroundColor: "#fee2e2",
+                    color: "#dc2626",
+                    border: "1px solid #fca5a5",
+                    borderRadius: "0.5rem",
+                    fontSize: "0.85rem",
+                    fontWeight: "700",
+                    cursor: "pointer",
+                  }}
+                >
+                  🗑️
+                </button>
+              )}
+            </div>
+
+            {isLoadingProducts && (
+              <p style={{ margin: "0.4rem 0 0 0", fontSize: "0.75rem", color: "#64748b" }}>
+                ⏳ 데이터베이스에서 제품 목록을 가져오는 중입니다...
+              </p>
+            )}
           </div>
 
           {/* 좌측 항목명(ITEM, UNIT, Q'TY, G/W) 글자 크기 조절 상자 */}
@@ -661,7 +844,7 @@ export default function SquareLabelMakerPage() {
 
           <hr style={{ border: "none", borderTop: "1px solid #f1f5f9", margin: "1.25rem 0" }} />
 
-          {/* 2. 제품명 (ITEM) 입력 필드 및 세 줄 사이 간격(Gap) 대폭 확대 컨트롤 */}
+          {/* 2. 제품명 (ITEM) 입력 필드 및 세 줄 사이 간격(Gap) 컨트롤 */}
           <div style={{ marginBottom: "1.25rem" }}>
             <div style={{ marginBottom: "0.3rem" }}>
               <label style={{ fontSize: "0.85rem", fontWeight: "700", color: "#0f172a" }}>
@@ -687,7 +870,7 @@ export default function SquareLabelMakerPage() {
               }}
             />
 
-            {/* 3줄 사이 위아래 간격(Gap) 대폭 조절기 */}
+            {/* 3줄 사이 위아래 간격(Gap) 조절기 */}
             <div
               style={{
                 marginTop: "0.6rem",
@@ -800,137 +983,8 @@ export default function SquareLabelMakerPage() {
             />
           </div>
 
-          {/* 잔량 박스 모드 설정 */}
-          <div
-            style={{
-              padding: "1rem",
-              backgroundColor: isRemainingBox ? "#fff7ed" : "#f8fafc",
-              border: isRemainingBox ? "2px solid #f97316" : "1px solid #e2e8f0",
-              borderRadius: "0.75rem",
-              marginBottom: "1.25rem",
-              transition: "all 0.2s",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <label
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "0.5rem",
-                  cursor: "pointer",
-                  fontWeight: "700",
-                  fontSize: "0.95rem",
-                  color: isRemainingBox ? "#c2410c" : "#334155",
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={isRemainingBox}
-                  onChange={(e) => setIsRemainingBox(e.target.checked)}
-                  style={{ width: "1.1rem", height: "1.1rem", cursor: "pointer" }}
-                />
-                📦 잔량 박스(단수) 스티커 모드
-              </label>
-
-              {isRemainingBox && (
-                <span
-                  style={{
-                    backgroundColor: "#ea580c",
-                    color: "#ffffff",
-                    fontSize: "0.75rem",
-                    padding: "0.2rem 0.5rem",
-                    borderRadius: "0.25rem",
-                    fontWeight: "700",
-                  }}
-                >
-                  잔량 스티커 ON
-                </span>
-              )}
-            </div>
-
-            {isRemainingBox && (
-              <div style={{ marginTop: "0.75rem", paddingTop: "0.75rem", borderTop: "1px dashed #fdba74" }}>
-                <p style={{ fontSize: "0.8rem", color: "#9a3412", margin: "0 0 0.5rem 0" }}>
-                  💡 잔량 박스는 마지막 남은 소량 박스입니다. 상단에 [잔량] 뱃지가 붙습니다.
-                </p>
-                <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-                  <span style={{ fontSize: "0.8rem", color: "#475569" }}>표시 문구:</span>
-                  <input
-                    type="text"
-                    value={remainingBadgeText}
-                    onChange={(e) => setRemainingBadgeText(e.target.value)}
-                    style={{
-                      flex: 1,
-                      padding: "0.3rem 0.6rem",
-                      borderRadius: "0.375rem",
-                      border: "1px solid #fdba74",
-                      fontSize: "0.85rem",
-                      fontWeight: "700",
-                      color: "#c2410c",
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 잔량 수량 자동 계산기 */}
-          <details
-            style={{
-              padding: "0.85rem",
-              backgroundColor: "#f8fafc",
-              border: "1px solid #e2e8f0",
-              borderRadius: "0.5rem",
-              marginBottom: "1.25rem",
-            }}
-          >
-            <summary style={{ fontSize: "0.85rem", fontWeight: "600", color: "#475569", cursor: "pointer" }}>
-              🔢 잔량 수량 자동 계산 도우미 (클릭하여 열기)
-            </summary>
-            <div style={{ marginTop: "0.75rem", display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-              <div style={{ display: "flex", gap: "0.5rem" }}>
-                <div style={{ flex: 1 }}>
-                  <label style={{ fontSize: "0.75rem", color: "#64748b" }}>총 생산 수량</label>
-                  <input
-                    type="number"
-                    value={totalProduced}
-                    onChange={(e) => setTotalProduced(e.target.value)}
-                    placeholder="예: 327"
-                    style={{ width: "100%", padding: "0.4rem", borderRadius: "0.375rem", border: "1px solid #cbd5e1" }}
-                  />
-                </div>
-                <div style={{ flex: 1 }}>
-                  <label style={{ fontSize: "0.75rem", color: "#64748b" }}>1박스당 정규 수량</label>
-                  <input
-                    type="number"
-                    value={boxCapacity}
-                    onChange={(e) => setBoxCapacity(e.target.value)}
-                    placeholder="예: 60"
-                    style={{ width: "100%", padding: "0.4rem", borderRadius: "0.375rem", border: "1px solid #cbd5e1" }}
-                  />
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={handleCalculateRemaining}
-                style={{
-                  padding: "0.5rem",
-                  backgroundColor: "#475569",
-                  color: "#ffffff",
-                  border: "none",
-                  borderRadius: "0.375rem",
-                  fontSize: "0.85rem",
-                  fontWeight: "600",
-                  cursor: "pointer",
-                }}
-              >
-                계산 및 잔량 수량 자동 적용
-              </button>
-            </div>
-          </details>
-
           {/* 출력 매수 설정 */}
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", paddingTop: "0.5rem" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", paddingTop: "0.5rem", borderTop: "1px solid #f1f5f9" }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <label style={{ fontSize: "0.85rem", fontWeight: "600", color: "#475569" }}>
                 출력 매수:
@@ -1027,28 +1081,6 @@ export default function SquareLabelMakerPage() {
                     boxSizing: "border-box",
                   }}
                 >
-                  {/* 잔량 박스 모드일 때 스티커 우측 상단 뱃지 표시 */}
-                  {isRemainingBox && (
-                    <div
-                      style={{
-                        position: "absolute",
-                        top: "-12px",
-                        right: "14px",
-                        backgroundColor: "#ea580c",
-                        color: "#ffffff",
-                        padding: "4px 14px",
-                        borderRadius: "6px",
-                        fontWeight: "900",
-                        fontSize: "14px",
-                        letterSpacing: "1px",
-                        boxShadow: "0 2px 6px rgba(234,88,12,0.4)",
-                        zIndex: 10,
-                      }}
-                    >
-                      {remainingBadgeText}
-                    </div>
-                  )}
-
                   {/* 실물 일치 라벨 표 (카드 내부에는 오직 라벨 표만 위치하여 모달과 100% 동일한 높이 보장) */}
                   {renderLabelContent()}
                 </div>
@@ -1076,8 +1108,7 @@ export default function SquareLabelMakerPage() {
 
       {/* 
         [인쇄 미리보기 전용 모달]
-        우측의 [실물 서식 1:1 매칭 미리보기]와 100% 동일한 규격, 동일한 비율로 렌더링되어
-        모달 창에서도 화면 우측과 단 1mm의 오차도 없이 똑같은 형태로 보여줍니다!
+        우측의 [실물 서식 1:1 매칭 미리보기]와 100% 동일한 규격, 동일한 비율로 렌더링
       */}
       {showPrintPreviewModal && (
         <div
@@ -1189,10 +1220,7 @@ export default function SquareLabelMakerPage() {
               </div>
             </div>
 
-            {/* 
-              모달 시뮬레이션 뷰어:
-              화면 우측의 실물 서식 카드와 완전히 동일한 크기(previewScale x exactHeight)로 렌더링!
-            */}
+            {/* 모달 시뮬레이션 뷰어 */}
             <div
               style={{
                 flex: 1,
@@ -1251,28 +1279,7 @@ export default function SquareLabelMakerPage() {
                       </span>
                     )}
 
-                    {isRemainingBox && (
-                      <div
-                        style={{
-                          position: "absolute",
-                          top: "-10px",
-                          right: "14px",
-                          backgroundColor: "#ea580c",
-                          color: "#ffffff",
-                          padding: "3px 12px",
-                          borderRadius: "4px",
-                          fontWeight: "900",
-                          fontSize: "13px",
-                          letterSpacing: "1px",
-                          boxShadow: "0 2px 6px rgba(234,88,12,0.4)",
-                          zIndex: 10,
-                        }}
-                      >
-                        {remainingBadgeText}
-                      </div>
-                    )}
-
-                    {/* 모달에서는 isModal=true 를 넘겨서 읽기 전용 div로 렌더링 (input 충돌 방지) */}
+                    {/* 모달에서는 isModal=true 를 넘겨서 읽기 전용으로 렌더링 */}
                     {renderLabelContent(true)}
                   </div>
                 </div>
@@ -1332,6 +1339,224 @@ export default function SquareLabelMakerPage() {
                 <span>실물서식 그대로 인쇄하기</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* 
+        [새 제품 등록 모달]
+        사용자가 원하는 제품의 이름, 1(ITEM), 2(UNIT), 3(QTY), 4(GW) 정보를 입력하여
+        Supabase 데이터베이스에 등록하고 즉시 라벨에 적용할 수 있는 직관적인 팝업
+      */}
+      {showAddProductModal && (
+        <div
+          className="no-print"
+          style={{
+            position: "fixed",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: "rgba(15, 23, 42, 0.7)",
+            backdropFilter: "blur(4px)",
+            zIndex: 10000,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "1.5rem",
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: "#ffffff",
+              borderRadius: "1rem",
+              width: "100%",
+              maxWidth: "520px",
+              boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.25)",
+              overflow: "hidden",
+            }}
+          >
+            {/* 팝업 헤더 */}
+            <div
+              style={{
+                backgroundColor: "#1e3a8a",
+                color: "#ffffff",
+                padding: "1.2rem 1.5rem",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontSize: "1.15rem", fontWeight: "700", display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                  <span>➕</span>
+                  <span>새 제품 등록하기</span>
+                </h3>
+                <p style={{ margin: "4px 0 0 0", fontSize: "0.8rem", color: "#bfdbfe" }}>
+                  자주 사용하는 제품 정보를 저장하면 언제든지 원클릭으로 불러올 수 있습니다
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddProductModal(false)}
+                style={{
+                  backgroundColor: "#1d4ed8",
+                  color: "#ffffff",
+                  border: "none",
+                  width: "2rem",
+                  height: "2rem",
+                  borderRadius: "0.375rem",
+                  fontSize: "1.1rem",
+                  fontWeight: "700",
+                  cursor: "pointer",
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* 등록 입력 폼 */}
+            <form onSubmit={handleCreateProduct} style={{ padding: "1.5rem" }}>
+              {/* 제품 표시명 */}
+              <div style={{ marginBottom: "1rem" }}>
+                <label style={{ display: "block", fontSize: "0.85rem", fontWeight: "700", color: "#1e293b", marginBottom: "0.3rem" }}>
+                  📌 제품 구분명 (드롭다운에 표시될 이름) <span style={{ color: "#dc2626" }}>*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newProductName}
+                  onChange={(e) => setNewProductName(e.target.value)}
+                  placeholder="예: 벨라딕트 리프팅 앰플"
+                  style={{
+                    width: "100%",
+                    padding: "0.6rem 0.8rem",
+                    borderRadius: "0.4rem",
+                    border: "1px solid #cbd5e1",
+                    fontSize: "0.95rem",
+                  }}
+                />
+              </div>
+
+              {/* 1. 제품명 (ITEM - 최대 3줄) */}
+              <div style={{ marginBottom: "1rem" }}>
+                <label style={{ display: "block", fontSize: "0.85rem", fontWeight: "700", color: "#1e293b", marginBottom: "0.3rem" }}>
+                  1. 제품명 (ITEM - 라벨 1행에 출력될 영문/한글) <span style={{ color: "#dc2626" }}>*</span>
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={newItemText}
+                  onChange={(e) => setNewItemText(e.target.value)}
+                  placeholder="줄바꿈(Enter)으로 3줄을 나누어 입력하세요&#13;&#10;예:&#13;&#10;BELLADDICT&#13;&#10;LIFTING AMPOULE"
+                  style={{
+                    width: "100%",
+                    padding: "0.6rem 0.8rem",
+                    borderRadius: "0.4rem",
+                    border: "1px solid #cbd5e1",
+                    fontSize: "0.95rem",
+                    lineHeight: "1.3",
+                  }}
+                />
+              </div>
+
+              {/* 2. 포장단위 (UNIT) */}
+              <div style={{ marginBottom: "1rem" }}>
+                <label style={{ display: "block", fontSize: "0.85rem", fontWeight: "700", color: "#1e293b", marginBottom: "0.3rem" }}>
+                  2. 포장단위 (UNIT)
+                </label>
+                <input
+                  type="text"
+                  value={newUnitText}
+                  onChange={(e) => setNewUnitText(e.target.value)}
+                  placeholder="예: 3mlx5ea/BOX 또는 10ml*5ea/BOX"
+                  style={{
+                    width: "100%",
+                    padding: "0.6rem 0.8rem",
+                    borderRadius: "0.4rem",
+                    border: "1px solid #cbd5e1",
+                    fontSize: "0.95rem",
+                  }}
+                />
+              </div>
+
+              {/* 3. 포장수량 (Q'TY) & 4. 총중량 (G/W) 가로 2열 배치 */}
+              <div style={{ display: "flex", gap: "0.8rem", marginBottom: "1.5rem" }}>
+                <div style={{ flex: 1 }}>
+                  <label style={{ display: "block", fontSize: "0.85rem", fontWeight: "700", color: "#1e293b", marginBottom: "0.3rem" }}>
+                    3. 수량 (Q&apos;TY)
+                  </label>
+                  <input
+                    type="text"
+                    value={newQtyText}
+                    onChange={(e) => setNewQtyText(e.target.value)}
+                    placeholder="예: 60 BOX"
+                    style={{
+                      width: "100%",
+                      padding: "0.6rem 0.8rem",
+                      borderRadius: "0.4rem",
+                      border: "1px solid #cbd5e1",
+                      fontSize: "0.95rem",
+                    }}
+                  />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label style={{ display: "block", fontSize: "0.85rem", fontWeight: "700", color: "#1e293b", marginBottom: "0.3rem" }}>
+                    4. 중량 (G/W)
+                  </label>
+                  <input
+                    type="text"
+                    value={newGwText}
+                    onChange={(e) => setNewGwText(e.target.value)}
+                    placeholder="예: 8.5KG"
+                    style={{
+                      width: "100%",
+                      padding: "0.6rem 0.8rem",
+                      borderRadius: "0.4rem",
+                      border: "1px solid #cbd5e1",
+                      fontSize: "0.95rem",
+                    }}
+                  />
+                </div>
+              </div>
+
+              {/* 팝업 하단 버튼 */}
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.6rem", paddingTop: "0.5rem", borderTop: "1px solid #f1f5f9" }}>
+                <button
+                  type="button"
+                  onClick={() => setShowAddProductModal(false)}
+                  style={{
+                    padding: "0.6rem 1.1rem",
+                    backgroundColor: "#f1f5f9",
+                    color: "#475569",
+                    border: "1px solid #cbd5e1",
+                    borderRadius: "0.4rem",
+                    fontSize: "0.9rem",
+                    fontWeight: "600",
+                    cursor: "pointer",
+                  }}
+                >
+                  취소
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  style={{
+                    padding: "0.6rem 1.4rem",
+                    backgroundColor: "#2563eb",
+                    color: "#ffffff",
+                    border: "none",
+                    borderRadius: "0.4rem",
+                    fontSize: "0.95rem",
+                    fontWeight: "700",
+                    cursor: isSubmitting ? "not-allowed" : "pointer",
+                    boxShadow: "0 2px 8px rgba(37,99,235,0.3)",
+                  }}
+                >
+                  {isSubmitting ? "저장 중..." : "💾 제품 저장하기"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
