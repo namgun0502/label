@@ -104,7 +104,7 @@ export default function SquareLabelMakerPage() {
     setIsLoadingProducts(true);
     try {
       const { data, error } = await supabase
-        .from("products")
+        .from("label_product")
         .select("*")
         .order("created_at", { ascending: true });
 
@@ -168,7 +168,7 @@ export default function SquareLabelMakerPage() {
 
       // 1) Supabase에 저장 시도
       const { data, error } = await supabase
-        .from("products")
+        .from("label_product")
         .insert([newProductData])
         .select();
 
@@ -221,7 +221,7 @@ export default function SquareLabelMakerPage() {
     try {
       if (product.id && !product.id.startsWith("local-")) {
         const { error } = await supabase
-          .from("products")
+          .from("label_product")
           .delete()
           .eq("id", product.id);
 
