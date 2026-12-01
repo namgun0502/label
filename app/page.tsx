@@ -937,8 +937,8 @@ export default function SquareLabelMakerPage() {
       gw:   Math.round(tableInnerH * 0.175), // 77px
     };
 
-    // 숫자(0~9)만 돋움 계열('JTLabelNumber')로 표시하고, 영문 소문자 'l' 은 Roboto/Arial 일자 유지
-    const labelFontFamily = "'JTLabelNumber', 'Roboto', 'Arial', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif";
+    // 소문자 'l' 직선 일자 보장 + 4단계 굵기(400/500/700/900) 모두 구분되는 원래 폰트 스택
+    const labelFontFamily = "'Roboto', 'Arial', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif";
 
     const leftCellStyle: React.CSSProperties = {
       border: "1.5px solid #000000",
