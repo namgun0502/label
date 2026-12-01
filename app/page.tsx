@@ -427,6 +427,7 @@ export default function SquareLabelMakerPage() {
   // 6. 제품 데이터베이스(Supabase) 연동 상태
   const [products, setProducts] = useState<ProductItem[]>(DEFAULT_PRESETS);
   const [selectedProductIndex, setSelectedProductIndex] = useState<number>(0);
+  const [managedProductIndex, setManagedProductIndex] = useState<number>(0);
   const [isLoadingProducts, setIsLoadingProducts] = useState<boolean>(false);
   const [savingProductId, setSavingProductId] = useState<string | null>(null);
 
@@ -596,11 +597,94 @@ export default function SquareLabelMakerPage() {
     }
   };
 
-  // 제품별 서식 관리 탭에서 특정 제품의 스텝퍼/굵기 값을 바꾸는 함수
-  const updateProductStyleInList = (index: number, patch: Partial<ProductStyle>) => {
+  // 제품별 서식 관리 탭에서 특정 제품의 텍스트(이름/품명/단위/수량/중량) 및 서식을 함께 수정하는 함수
+  const updateProductInList = (index: number, patch: Partial<ProductItem>) => {
     setProducts((prev) =>
       prev.map((p, idx) => (idx === index ? { ...p, ...patch } : p))
     );
+  };
+
+  // 제품별 서식 관리 탭에서 수정한 제품 텍스트(name, item, unit, qty, gw) + 서식(크기, 굵기, 간격)을 일괄 저장
+  const handleSaveProductAll = async (targetProduct: ProductItem, index: number) => {
+    if (!targetProduct.name.trim()) {
+      alert("제품 구분명을 입력해 주세요.");
+      return;
+    }
+    if (!targetProduct.item.trim()) {
+      alert("1. 제품명(ITEM)을 입력해 주세요.");
+      return;
+    }
+
+    const styleToSave: ProductStyle = {
+      label_font_size: targetProduct.label_font_size ?? DEFAULT_LABEL_FONT_SIZE,
+      content_font_size: targetProduct.content_font_size ?? DEFAULT_CONTENT_FONT_SIZE,
+      item_line_gap: targetProduct.item_line_gap ?? DEFAULT_ITEM_LINE_GAP,
+      label_font_weight: targetProduct.label_font_weight ?? DEFAULT_LABEL_FONT_WEIGHT,
+      content_font_weight: targetProduct.content_font_weight ?? DEFAULT_CONTENT_FONT_WEIGHT,
+    };
+
+    const cleanedProduct: ProductItem = {
+      ...targetProduct,
+      name: targetProduct.name.trim(),
+      item: targetProduct.item.replace(/^\r?\n+|\r?\n+$/g, ""),
+      unit: targetProduct.unit.trim() ? targetProduct.unit : "3mlx5ea/BOX",
+      qty: targetProduct.qty.trim() ? targetProduct.qty : "60 BOX",
+      gw: targetProduct.gw.trim() ? targetProduct.gw : "8.5KG",
+      ...styleToSave,
+    };
+
+    const keyId = targetProduct.id || targetProduct.name;
+    setSavingProductId(keyId);
+
+    // 1) 로컬 서식 백업 저장 및 목록 상태 갱신
+    saveLocalProductStyle(cleanedProduct, styleToSave);
+    setProducts((prev) => prev.map((p, idx) => (idx === index ? cleanedProduct : p)));
+
+    // 현재 편집 탭에서 선택된 제품이라면 편집 탭 상태도 즉시 동기화
+    if (index === selectedProductIndex) {
+      applyProductToEditor(cleanedProduct);
+    }
+
+    // 2) Supabase DB에 텍스트 + 서식 일괄 업데이트 시도
+    try {
+      if (cleanedProduct.id && !cleanedProduct.id.startsWith("local-")) {
+        const basePayload = {
+          name: cleanedProduct.name,
+          item: cleanedProduct.item,
+          unit: cleanedProduct.unit,
+          qty: cleanedProduct.qty,
+          gw: cleanedProduct.gw,
+          updated_at: new Date().toISOString(),
+        };
+
+        let updateResult = await supabase
+          .from("label_product")
+          .update({ ...basePayload, ...styleToSave })
+          .eq("id", cleanedProduct.id);
+
+        // 아직 002 SQL 미실행으로 서식 컬럼이 없으면 기본 텍스트 컬럼만이라도 저장
+        if (updateResult.error && updateResult.error.message.toLowerCase().includes("column")) {
+          updateResult = await supabase
+            .from("label_product")
+            .update(basePayload)
+            .eq("id", cleanedProduct.id);
+        }
+
+        if (updateResult.error) {
+          console.warn("Supabase 제품 저장 오류:", updateResult.error.message);
+          showToast(`[${cleanedProduct.name}] 변경사항이 이 브라우저에 저장되었습니다.`);
+        } else {
+          showToast(`[${cleanedProduct.name}] 제품 정보와 서식이 저장되었습니다!`);
+        }
+      } else {
+        showToast(`[${cleanedProduct.name}] 변경사항이 저장되었습니다.`);
+      }
+    } catch (err) {
+      console.error("제품 일괄 저장 중 오류:", err);
+      showToast(`[${cleanedProduct.name}] 변경사항이 이 브라우저에 저장되었습니다.`);
+    } finally {
+      setSavingProductId(null);
+    }
   };
 
   // 새 제품을 Supabase DB에 등록하고 목록을 갱신하는 함수
@@ -712,6 +796,7 @@ export default function SquareLabelMakerPage() {
       const nextList = updatedList.length > 0 ? updatedList : DEFAULT_PRESETS;
       setProducts(nextList);
       setSelectedProductIndex(0);
+      setManagedProductIndex(0);
       if (nextList[0]) {
         applyProductToEditor(nextList[0]);
       }
@@ -743,12 +828,35 @@ export default function SquareLabelMakerPage() {
 
   // =========================================================================
   // [실물 서식 100% 일치 라벨 테이블 렌더링 함수]
+  // - overrideData 가 전달되면 관리 탭 등에서 해당 제품 데이터 기준으로 실시간 미리보기 렌더링
   // - 소문자 'l' 이 아래가 꺾이지 않고 일자로 나오도록 Roboto + Arial + Malgun Gothic 우선 적용
-  // - 항목명 굵기(labelFontWeight)와 내용 굵기(contentFontWeight) 동적 반영
   // - 460px × 460px 정사각형 규격 및 행 높이 100% 유지
   // =========================================================================
-  const renderLabelContent = (isModal: boolean = false) => {
-    const itemLines = itemText.split("\n");
+  const renderLabelContent = (
+    isModal: boolean = false,
+    overrideData?: {
+      item: string;
+      unit: string;
+      qty: string;
+      gw: string;
+      labelFontSize: number;
+      contentFontSize: number;
+      itemLineGap: number;
+      labelFontWeight: number;
+      contentFontWeight: number;
+    }
+  ) => {
+    const activeItem = overrideData ? overrideData.item : itemText;
+    const activeUnit = overrideData ? overrideData.unit : unitText;
+    const activeQty = overrideData ? overrideData.qty : qtyText;
+    const activeGw = overrideData ? overrideData.gw : gwText;
+    const activeLabelSize = overrideData ? overrideData.labelFontSize : labelFontSize;
+    const activeContentSize = overrideData ? overrideData.contentFontSize : contentFontSize;
+    const activeGap = overrideData ? overrideData.itemLineGap : itemLineGap;
+    const activeLabelWeight = overrideData ? overrideData.labelFontWeight : labelFontWeight;
+    const activeContentWeight = overrideData ? overrideData.contentFontWeight : contentFontWeight;
+
+    const itemLines = activeItem.split("\n");
 
     const tableInnerH = PREVIEW_SIZE - 20;
     const rowH = {
@@ -765,8 +873,8 @@ export default function SquareLabelMakerPage() {
       border: "1.5px solid #000000",
       textAlign: "center",
       verticalAlign: "middle",
-      fontWeight: labelFontWeight,
-      fontSize: `${labelFontSize}px`,
+      fontWeight: activeLabelWeight,
+      fontSize: `${activeLabelSize}px`,
       color: "#000000",
       letterSpacing: "0.3px",
       backgroundColor: "#ffffff",
@@ -777,8 +885,8 @@ export default function SquareLabelMakerPage() {
     const leftInputStyle: React.CSSProperties = {
       width: "100%",
       textAlign: "center",
-      fontWeight: labelFontWeight,
-      fontSize: `${labelFontSize}px`,
+      fontWeight: activeLabelWeight,
+      fontSize: `${activeLabelSize}px`,
       border: "none",
       outline: "none",
       background: "transparent",
@@ -792,8 +900,8 @@ export default function SquareLabelMakerPage() {
       border: "none",
       outline: "none",
       background: "transparent",
-      fontWeight: contentFontWeight,
-      fontSize: `${contentFontSize}px`,
+      fontWeight: activeContentWeight,
+      fontSize: `${activeContentSize}px`,
       color: "#000000",
       fontFamily: "inherit",
       padding: 0,
@@ -838,8 +946,8 @@ export default function SquareLabelMakerPage() {
                 textAlign: "left",
                 verticalAlign: "middle",
                 padding: "8px 10px",
-                fontWeight: contentFontWeight,
-                fontSize: `${contentFontSize}px`,
+                fontWeight: activeContentWeight,
+                fontSize: `${activeContentSize}px`,
                 color: "#000000",
                 overflow: "hidden",
               }}
@@ -850,7 +958,7 @@ export default function SquareLabelMakerPage() {
                   flexDirection: "column",
                   justifyContent: "center",
                   alignItems: "flex-start",
-                  gap: `${itemLineGap}px`,
+                  gap: `${activeGap}px`,
                   width: "100%",
                 }}
               >
@@ -888,15 +996,15 @@ export default function SquareLabelMakerPage() {
                 textAlign: "left",
                 verticalAlign: "middle",
                 padding: "4px 10px",
-                fontWeight: contentFontWeight,
-                fontSize: `${contentFontSize}px`,
+                fontWeight: activeContentWeight,
+                fontSize: `${activeContentSize}px`,
                 color: "#000000",
                 overflow: "hidden",
               }}
             >
               <input
                 type="text"
-                value={unitText}
+                value={activeUnit}
                 onChange={isModal ? undefined : (e) => setUnitText(e.target.value)}
                 readOnly={isModal}
                 style={rightInputStyle}
@@ -921,15 +1029,15 @@ export default function SquareLabelMakerPage() {
                 textAlign: "left",
                 verticalAlign: "middle",
                 padding: "4px 10px",
-                fontWeight: contentFontWeight,
-                fontSize: `${contentFontSize}px`,
+                fontWeight: activeContentWeight,
+                fontSize: `${activeContentSize}px`,
                 color: "#000000",
                 overflow: "hidden",
               }}
             >
               <input
                 type="text"
-                value={qtyText}
+                value={activeQty}
                 onChange={isModal ? undefined : (e) => setQtyText(e.target.value)}
                 readOnly={isModal}
                 style={rightInputStyle}
@@ -954,15 +1062,15 @@ export default function SquareLabelMakerPage() {
                 textAlign: "left",
                 verticalAlign: "middle",
                 padding: "4px 10px",
-                fontWeight: contentFontWeight,
-                fontSize: `${contentFontSize}px`,
+                fontWeight: activeContentWeight,
+                fontSize: `${activeContentSize}px`,
                 color: "#000000",
                 overflow: "hidden",
               }}
             >
               <input
                 type="text"
-                value={gwText}
+                value={activeGw}
                 onChange={isModal ? undefined : (e) => setGwText(e.target.value)}
                 readOnly={isModal}
                 style={rightInputStyle}
@@ -975,6 +1083,8 @@ export default function SquareLabelMakerPage() {
   };
 
   const currentProduct = products[selectedProductIndex];
+  const safeManagedIndex = Math.min(managedProductIndex, Math.max(0, products.length - 1));
+  const managedProduct = products[safeManagedIndex];
 
   return (
     <div
@@ -1779,13 +1889,13 @@ export default function SquareLabelMakerPage() {
         </main>
       )}
 
-      {/* ── [탭 2] 제품별 서식 관리 전용 탭 ── */}
-      {activeTab === "styles" && (
+      {/* ── [탭 2] 제품별 서식 관리 전용 탭 (직접 텍스트/서식 수정 + 실시간 미리보기 + 저장) ── */}
+      {activeTab === "styles" && managedProduct && (
         <main
           className="no-print"
           style={{
             flex: 1,
-            maxWidth: "1240px",
+            maxWidth: "1360px",
             width: "100%",
             margin: "0 auto",
             padding: "28px 24px",
@@ -1795,7 +1905,7 @@ export default function SquareLabelMakerPage() {
           <div
             style={{
               backgroundColor: "var(--color-bg-container)",
-              padding: "20px 24px",
+              padding: "18px 24px",
               borderRadius: "var(--r-lg)",
               border: "1px solid var(--color-border)",
               boxShadow: "var(--shadow-1)",
@@ -1820,10 +1930,10 @@ export default function SquareLabelMakerPage() {
                 }}
               >
                 <JtIcon name="tune" size={20} color="var(--color-accent)" />
-                <span>제품별 맞춤 글자 크기·굵기 관리</span>
+                <span>제품별 내용·서식 직접 편집 관리</span>
               </h2>
               <p style={{ margin: "4px 0 0 0", fontSize: "13px", color: "var(--gray-600)" }}>
-                제품 이름이 길거나 짧은 경우, 제품마다 알맞은 글자 크기·굵기·줄 간격을 따로 저장해 두고 불러올 수 있습니다.
+                라벨 편집 탭으로 이동하지 않고 여기서 바로 제품 내용(품명·단위·수량·중량)과 글자 크기·굵기를 고치고 저장할 수 있습니다.
               </p>
             </div>
 
@@ -1851,215 +1961,537 @@ export default function SquareLabelMakerPage() {
             </button>
           </div>
 
-          {/* 제품 카드 그리드 목록 */}
-          <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-            {products.map((product, idx) => {
-              const pLabelSize = product.label_font_size ?? DEFAULT_LABEL_FONT_SIZE;
-              const pContentSize = product.content_font_size ?? DEFAULT_CONTENT_FONT_SIZE;
-              const pGap = product.item_line_gap ?? DEFAULT_ITEM_LINE_GAP;
-              const pLabelWeight = product.label_font_weight ?? DEFAULT_LABEL_FONT_WEIGHT;
-              const pContentWeight = product.content_font_weight ?? DEFAULT_CONTENT_FONT_WEIGHT;
-              const isSaving = savingProductId === (product.id || product.name);
-              const isSelectedInEditor = idx === selectedProductIndex;
+          {/* 좌측 제품 목록 + 우측 편집 & 실시간 미리보기 2단 컨테이너 */}
+          <div
+            style={{
+              display: "flex",
+              gap: "24px",
+              alignItems: "flex-start",
+              flexWrap: "wrap",
+            }}
+          >
+            {/* [좌측 목록 사이드바]: 등록된 제품 목록 */}
+            <aside
+              style={{
+                flex: "0 0 270px",
+                minWidth: "240px",
+                backgroundColor: "var(--color-bg-container)",
+                borderRadius: "var(--r-lg)",
+                border: "1px solid var(--color-border)",
+                boxShadow: "var(--shadow-1)",
+                padding: "16px",
+              }}
+            >
+              <div
+                style={{
+                  fontSize: "13px",
+                  fontWeight: 700,
+                  color: "var(--neutral-800)",
+                  paddingBottom: "10px",
+                  marginBottom: "10px",
+                  borderBottom: "1px solid var(--color-split)",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
+                <span>등록된 제품 목록</span>
+                <span className="jt-num" style={{ fontSize: "12px", color: "var(--gray-500)" }}>
+                  총 {products.length}개
+                </span>
+              </div>
 
-              return (
-                <div
-                  key={product.id || idx}
-                  style={{
-                    backgroundColor: "var(--color-bg-container)",
-                    padding: "20px 24px",
-                    borderRadius: "var(--r-lg)",
-                    border: isSelectedInEditor ? "1.5px solid var(--color-accent)" : "1px solid var(--color-border)",
-                    boxShadow: "var(--shadow-1)",
-                  }}
-                >
-                  {/* 카드 상단: 제품명 + 요약 + 액션 버튼 */}
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "flex-start",
-                      flexWrap: "wrap",
-                      gap: "12px",
-                      paddingBottom: "16px",
-                      borderBottom: "1px solid var(--color-split)",
-                      marginBottom: "16px",
-                    }}
-                  >
-                    <div>
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                        <h3 style={{ margin: 0, fontSize: "16px", fontWeight: 700, color: "var(--neutral-900)" }}>
-                          {product.name}
-                        </h3>
-                        {isSelectedInEditor && (
-                          <span
-                            style={{
-                              fontSize: "11px",
-                              fontWeight: 700,
-                              padding: "2px 8px",
-                              borderRadius: "var(--r-sm)",
-                              backgroundColor: "var(--color-accent-bg)",
-                              color: "var(--color-accent-text)",
-                            }}
-                          >
-                            현재 선택됨
-                          </span>
-                        )}
+              <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                {products.map((product, idx) => {
+                  const isActive = idx === safeManagedIndex;
+                  const pLabelSize = product.label_font_size ?? DEFAULT_LABEL_FONT_SIZE;
+                  const pContentSize = product.content_font_size ?? DEFAULT_CONTENT_FONT_SIZE;
+                  return (
+                    <button
+                      key={product.id || idx}
+                      type="button"
+                      onClick={() => setManagedProductIndex(idx)}
+                      className="jt-btn"
+                      style={{
+                        width: "100%",
+                        textAlign: "left",
+                        padding: "10px 12px",
+                        borderRadius: "var(--r-md)",
+                        border: isActive ? "1.5px solid var(--color-accent)" : "1px solid transparent",
+                        backgroundColor: isActive ? "var(--color-accent-bg)" : "var(--gray-50)",
+                        cursor: "pointer",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "4px",
+                      }}
+                    >
+                      <div
+                        style={{
+                          fontSize: "13px",
+                          fontWeight: isActive ? 700 : 600,
+                          color: isActive ? "var(--color-accent-text)" : "var(--neutral-900)",
+                          lineHeight: 1.35,
+                        }}
+                      >
+                        {product.name}
                       </div>
-                      <p
+                      <div
                         className="jt-num"
                         style={{
-                          margin: "4px 0 0 0",
-                          fontSize: "12px",
-                          color: "var(--gray-600)",
+                          fontSize: "11px",
+                          color: isActive ? "var(--color-accent)" : "var(--gray-500)",
                         }}
                       >
-                        ITEM: {product.item.replace(/\n/g, " / ")} &nbsp;|&nbsp; UNIT: {product.unit} &nbsp;|&nbsp; Q&apos;TY: {product.qty} &nbsp;|&nbsp; G/W: {product.gw}
-                      </p>
-                    </div>
+                        항목 {pLabelSize}px · 내용 {pContentSize}px
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </aside>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleSelectProduct(idx);
-                          setActiveTab("editor");
-                        }}
-                        className="jt-btn jt-btn-default"
-                        style={{
-                          height: "34px",
-                          padding: "0 12px",
-                          backgroundColor: "var(--neutral-0)",
-                          color: "var(--neutral-800)",
-                          border: "1px solid var(--gray-300)",
-                          borderRadius: "var(--r-md)",
-                          fontSize: "13px",
-                          fontWeight: 600,
-                          cursor: "pointer",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "5px",
-                        }}
-                      >
-                        <JtIcon name="edit_square" size={16} />
-                        <span>편집 탭에서 열기</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={isSaving}
-                        onClick={() => handleSaveProductStyle(product, idx)}
-                        className="jt-btn jt-btn-primary"
-                        style={{
-                          height: "34px",
-                          padding: "0 14px",
-                          backgroundColor: "var(--color-primary)",
-                          color: "#FFFFFF",
-                          border: "none",
-                          borderRadius: "var(--r-md)",
-                          fontSize: "13px",
-                          fontWeight: 700,
-                          cursor: isSaving ? "not-allowed" : "pointer",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "5px",
-                        }}
-                      >
-                        <JtIcon name="save" size={16} />
-                        <span>{isSaving ? "저장 중..." : "서식 저장"}</span>
-                      </button>
-
-                      {products.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteProduct(product, idx)}
-                          title="제품 삭제"
-                          className="jt-btn jt-btn-danger-soft"
-                          style={{
-                            width: "34px",
-                            height: "34px",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            backgroundColor: "var(--color-error-bg)",
-                            color: "var(--color-error-text)",
-                            border: "1px solid var(--color-error-border)",
-                            borderRadius: "var(--r-md)",
-                            cursor: "pointer",
-                          }}
-                        >
-                          <JtIcon name="delete" size={17} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* 카드 본문: 5가지 서식 설정 그리드 */}
-                  <div
+            {/* [우측 편집 & 실시간 미리보기 영역] */}
+            <section
+              style={{
+                flex: "1 1 680px",
+                backgroundColor: "var(--color-bg-container)",
+                borderRadius: "var(--r-lg)",
+                border: "1px solid var(--color-border)",
+                boxShadow: "var(--shadow-1)",
+                padding: "24px",
+              }}
+            >
+              {/* 우측 상단 바: 선택 제품 제목 + 저장/인쇄/삭제 버튼 */}
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "12px",
+                  paddingBottom: "16px",
+                  marginBottom: "20px",
+                  borderBottom: "1px solid var(--color-split)",
+                }}
+              >
+                <div>
+                  <span
                     style={{
-                      display: "grid",
-                      gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))",
-                      gap: "12px",
+                      fontSize: "11px",
+                      fontWeight: 700,
+                      color: "var(--color-accent)",
+                      letterSpacing: "0.02em",
                     }}
                   >
-                    <StepperControl
-                      compact
-                      icon="text_fields"
-                      title="항목명 글자크기"
-                      value={pLabelSize}
-                      onDecrease={() =>
-                        updateProductStyleInList(idx, { label_font_size: Math.max(14, pLabelSize - 2) })
-                      }
-                      onIncrease={() =>
-                        updateProductStyleInList(idx, { label_font_size: Math.min(32, pLabelSize + 2) })
-                      }
-                    />
+                    직접 편집 중
+                  </span>
+                  <h3 style={{ margin: "2px 0 0 0", fontSize: "18px", fontWeight: 700, color: "var(--neutral-900)" }}>
+                    {managedProduct.name || "이름 없는 제품"}
+                  </h3>
+                </div>
 
-                    <StepperControl
-                      compact
-                      icon="format_size"
-                      title="내용 글자크기 (1~4번)"
-                      value={pContentSize}
-                      onDecrease={() =>
-                        updateProductStyleInList(idx, { content_font_size: Math.max(16, pContentSize - 2) })
-                      }
-                      onIncrease={() =>
-                        updateProductStyleInList(idx, { content_font_size: Math.min(48, pContentSize + 2) })
-                      }
-                    />
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedProductIndex(safeManagedIndex);
+                      applyProductToEditor(managedProduct);
+                      setActiveTab("editor");
+                      setTimeout(() => {
+                        window.print();
+                      }, 150);
+                    }}
+                    className="jt-btn jt-btn-success"
+                    style={{
+                      height: "36px",
+                      padding: "0 14px",
+                      backgroundColor: "var(--color-success-solid)",
+                      color: "#FFFFFF",
+                      border: "none",
+                      borderRadius: "var(--r-md)",
+                      fontSize: "13px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                    }}
+                  >
+                    <JtIcon name="print" size={16} />
+                    <span>바로 인쇄</span>
+                  </button>
 
-                    <StepperControl
-                      compact
-                      icon="format_line_spacing"
-                      title="제품명 3줄 간격"
-                      value={pGap}
-                      onDecrease={() =>
-                        updateProductStyleInList(idx, { item_line_gap: Math.max(4, pGap - 3) })
-                      }
-                      onIncrease={() =>
-                        updateProductStyleInList(idx, { item_line_gap: Math.min(40, pGap + 3) })
-                      }
-                    />
+                  <button
+                    type="button"
+                    disabled={savingProductId === (managedProduct.id || managedProduct.name)}
+                    onClick={() => handleSaveProductAll(managedProduct, safeManagedIndex)}
+                    className="jt-btn jt-btn-primary"
+                    style={{
+                      height: "36px",
+                      padding: "0 16px",
+                      backgroundColor: "var(--color-primary)",
+                      color: "#FFFFFF",
+                      border: "none",
+                      borderRadius: "var(--r-md)",
+                      fontSize: "13px",
+                      fontWeight: 700,
+                      cursor:
+                        savingProductId === (managedProduct.id || managedProduct.name)
+                          ? "not-allowed"
+                          : "pointer",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                    }}
+                  >
+                    <JtIcon name="save" size={16} />
+                    <span>
+                      {savingProductId === (managedProduct.id || managedProduct.name)
+                        ? "저장 중..."
+                        : "변경사항 저장"}
+                    </span>
+                  </button>
 
-                    <WeightSelector
-                      compact
-                      icon="format_bold"
-                      title="항목명 굵기"
-                      value={pLabelWeight}
-                      onChange={(w) => updateProductStyleInList(idx, { label_font_weight: w })}
-                    />
+                  {products.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteProduct(managedProduct, safeManagedIndex)}
+                      title="제품 삭제"
+                      className="jt-btn jt-btn-danger-soft"
+                      style={{
+                        width: "36px",
+                        height: "36px",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        backgroundColor: "var(--color-error-bg)",
+                        color: "var(--color-error-text)",
+                        border: "1px solid var(--color-error-border)",
+                        borderRadius: "var(--r-md)",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <JtIcon name="delete" size={18} />
+                    </button>
+                  )}
+                </div>
+              </div>
 
-                    <WeightSelector
-                      compact
-                      icon="format_bold"
-                      title="내용 굵기"
-                      value={pContentWeight}
-                      onChange={(w) => updateProductStyleInList(idx, { content_font_weight: w })}
+              {/* 내부 2열: 좌측 입력 폼(텍스트+서식) / 우측 실시간 1:1 미리보기 */}
+              <div
+                style={{
+                  display: "flex",
+                  gap: "28px",
+                  alignItems: "flex-start",
+                  flexWrap: "wrap",
+                }}
+              >
+                {/* [편집 폼 영역] */}
+                <div style={{ flex: "1 1 380px", display: "flex", flexDirection: "column", gap: "14px" }}>
+                  <div>
+                    <label
+                      style={{
+                        display: "block",
+                        fontSize: "13px",
+                        fontWeight: 700,
+                        color: "var(--neutral-800)",
+                        marginBottom: "6px",
+                      }}
+                    >
+                      제품 구분명 (목록 표시 이름)
+                    </label>
+                    <input
+                      type="text"
+                      value={managedProduct.name}
+                      onChange={(e) => updateProductInList(safeManagedIndex, { name: e.target.value })}
+                      className="jt-input"
+                      style={{
+                        width: "100%",
+                        height: "38px",
+                        padding: "0 12px",
+                        borderRadius: "var(--r-md)",
+                        border: "1px solid var(--gray-300)",
+                        fontSize: "14px",
+                        fontWeight: 600,
+                        color: "var(--neutral-900)",
+                      }}
                     />
                   </div>
+
+                  <div>
+                    <label
+                      style={{
+                        display: "block",
+                        fontSize: "13px",
+                        fontWeight: 700,
+                        color: "var(--neutral-800)",
+                        marginBottom: "6px",
+                      }}
+                    >
+                      1. 제품명 (ITEM - 줄 시작 띄어쓰기·엔터 반영)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={managedProduct.item}
+                      onChange={(e) => updateProductInList(safeManagedIndex, { item: e.target.value })}
+                      className="jt-input"
+                      style={{
+                        width: "100%",
+                        padding: "10px 12px",
+                        borderRadius: "var(--r-md)",
+                        border: "1px solid var(--gray-300)",
+                        fontSize: "14px",
+                        fontWeight: 600,
+                        color: "var(--neutral-900)",
+                        lineHeight: 1.45,
+                        fontFamily: "var(--font-base)",
+                      }}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      style={{
+                        display: "block",
+                        fontSize: "13px",
+                        fontWeight: 700,
+                        color: "var(--neutral-800)",
+                        marginBottom: "6px",
+                      }}
+                    >
+                      2. 포장단위 (UNIT)
+                    </label>
+                    <input
+                      type="text"
+                      value={managedProduct.unit}
+                      onChange={(e) => updateProductInList(safeManagedIndex, { unit: e.target.value })}
+                      className="jt-input"
+                      style={{
+                        width: "100%",
+                        height: "38px",
+                        padding: "0 12px",
+                        borderRadius: "var(--r-md)",
+                        border: "1px solid var(--gray-300)",
+                        fontSize: "14px",
+                        fontWeight: 600,
+                        color: "var(--neutral-900)",
+                      }}
+                    />
+                  </div>
+
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                    <div>
+                      <label
+                        style={{
+                          display: "block",
+                          fontSize: "13px",
+                          fontWeight: 700,
+                          color: "var(--neutral-800)",
+                          marginBottom: "6px",
+                        }}
+                      >
+                        3. 수량 (Q&apos;TY)
+                      </label>
+                      <input
+                        type="text"
+                        value={managedProduct.qty}
+                        onChange={(e) => updateProductInList(safeManagedIndex, { qty: e.target.value })}
+                        className="jt-input"
+                        style={{
+                          width: "100%",
+                          height: "38px",
+                          padding: "0 12px",
+                          borderRadius: "var(--r-md)",
+                          border: "1px solid var(--gray-300)",
+                          fontSize: "14px",
+                          fontWeight: 600,
+                          color: "var(--neutral-900)",
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label
+                        style={{
+                          display: "block",
+                          fontSize: "13px",
+                          fontWeight: 700,
+                          color: "var(--neutral-800)",
+                          marginBottom: "6px",
+                        }}
+                      >
+                        4. 중량 (G/W)
+                      </label>
+                      <input
+                        type="text"
+                        value={managedProduct.gw}
+                        onChange={(e) => updateProductInList(safeManagedIndex, { gw: e.target.value })}
+                        className="jt-input"
+                        style={{
+                          width: "100%",
+                          height: "38px",
+                          padding: "0 12px",
+                          borderRadius: "var(--r-md)",
+                          border: "1px solid var(--gray-300)",
+                          fontSize: "14px",
+                          fontWeight: 600,
+                          color: "var(--neutral-900)",
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <hr style={{ border: "none", borderTop: "1px solid var(--color-split)", margin: "4px 0" }} />
+
+                  {/* 서식 조절 5종 */}
+                  {(() => {
+                    const pLabelSize = managedProduct.label_font_size ?? DEFAULT_LABEL_FONT_SIZE;
+                    const pContentSize = managedProduct.content_font_size ?? DEFAULT_CONTENT_FONT_SIZE;
+                    const pGap = managedProduct.item_line_gap ?? DEFAULT_ITEM_LINE_GAP;
+                    const pLabelWeight = managedProduct.label_font_weight ?? DEFAULT_LABEL_FONT_WEIGHT;
+                    const pContentWeight = managedProduct.content_font_weight ?? DEFAULT_CONTENT_FONT_WEIGHT;
+
+                    return (
+                      <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                        <StepperControl
+                          compact
+                          icon="text_fields"
+                          title="항목명 글자크기"
+                          value={pLabelSize}
+                          onDecrease={() =>
+                            updateProductInList(safeManagedIndex, { label_font_size: Math.max(14, pLabelSize - 2) })
+                          }
+                          onIncrease={() =>
+                            updateProductInList(safeManagedIndex, { label_font_size: Math.min(32, pLabelSize + 2) })
+                          }
+                        />
+                        <WeightSelector
+                          compact
+                          icon="format_bold"
+                          title="항목명 굵기"
+                          value={pLabelWeight}
+                          onChange={(w) => updateProductInList(safeManagedIndex, { label_font_weight: w })}
+                        />
+                        <StepperControl
+                          compact
+                          icon="format_size"
+                          title="내용 글자크기 (1~4번)"
+                          value={pContentSize}
+                          onDecrease={() =>
+                            updateProductInList(safeManagedIndex, { content_font_size: Math.max(16, pContentSize - 2) })
+                          }
+                          onIncrease={() =>
+                            updateProductInList(safeManagedIndex, { content_font_size: Math.min(48, pContentSize + 2) })
+                          }
+                        />
+                        <WeightSelector
+                          compact
+                          icon="format_bold"
+                          title="내용 굵기"
+                          value={pContentWeight}
+                          onChange={(w) => updateProductInList(safeManagedIndex, { content_font_weight: w })}
+                        />
+                        <StepperControl
+                          compact
+                          icon="format_line_spacing"
+                          title="제품명 3줄 간격"
+                          value={pGap}
+                          onDecrease={() =>
+                            updateProductInList(safeManagedIndex, { item_line_gap: Math.max(4, pGap - 3) })
+                          }
+                          onIncrease={() =>
+                            updateProductInList(safeManagedIndex, { item_line_gap: Math.min(40, pGap + 3) })
+                          }
+                        />
+                      </div>
+                    );
+                  })()}
                 </div>
-              );
-            })}
+
+                {/* [우측 실시간 1:1 미리보기] */}
+                <div
+                  style={{
+                    flex: "0 0 auto",
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    margin: "0 auto",
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${PREVIEW_SIZE}px`,
+                      marginBottom: "10px",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: "13px",
+                        fontWeight: 700,
+                        color: "var(--neutral-800)",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "6px",
+                      }}
+                    >
+                      <JtIcon name="straighten" size={18} color="var(--gray-600)" />
+                      <span>실시간 라벨 미리보기 (1:1 규격)</span>
+                    </span>
+                  </div>
+
+                  <div
+                    style={{
+                      width: `${PREVIEW_SIZE}px`,
+                      height: `${PREVIEW_SIZE}px`,
+                      backgroundColor: "#ffffff",
+                      padding: "10px",
+                      borderRadius: "var(--r-sm)",
+                      border: "1px solid var(--gray-200)",
+                      boxShadow: "var(--shadow-2)",
+                      position: "relative",
+                      display: "flex",
+                      flexDirection: "column",
+                      justifyContent: "center",
+                      boxSizing: "border-box",
+                    }}
+                  >
+                    {renderLabelContent(true, {
+                      item: managedProduct.item,
+                      unit: managedProduct.unit,
+                      qty: managedProduct.qty,
+                      gw: managedProduct.gw,
+                      labelFontSize: managedProduct.label_font_size ?? DEFAULT_LABEL_FONT_SIZE,
+                      contentFontSize: managedProduct.content_font_size ?? DEFAULT_CONTENT_FONT_SIZE,
+                      itemLineGap: managedProduct.item_line_gap ?? DEFAULT_ITEM_LINE_GAP,
+                      labelFontWeight: managedProduct.label_font_weight ?? DEFAULT_LABEL_FONT_WEIGHT,
+                      contentFontWeight: managedProduct.content_font_weight ?? DEFAULT_CONTENT_FONT_WEIGHT,
+                    })}
+                  </div>
+
+                  <div
+                    className="jt-num"
+                    style={{
+                      width: `${PREVIEW_SIZE}px`,
+                      marginTop: "8px",
+                      fontSize: "12px",
+                      color: "var(--gray-500)",
+                      display: "flex",
+                      justifyContent: "space-between",
+                    }}
+                  >
+                    <span>
+                      항목 {managedProduct.label_font_size ?? DEFAULT_LABEL_FONT_SIZE}px(
+                      {managedProduct.label_font_weight ?? DEFAULT_LABEL_FONT_WEIGHT}) / 내용{" "}
+                      {managedProduct.content_font_size ?? DEFAULT_CONTENT_FONT_SIZE}px(
+                      {managedProduct.content_font_weight ?? DEFAULT_CONTENT_FONT_WEIGHT})
+                    </span>
+                    <span>수정 후 반드시 [변경사항 저장] 클릭</span>
+                  </div>
+                </div>
+              </div>
+            </section>
           </div>
         </main>
       )}
