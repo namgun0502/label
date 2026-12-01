@@ -33,9 +33,9 @@ export default function RootLayout({
           href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css"
         />
 
-        {/* 제니트리 영문/숫자(Figtree) & 다국어(Noto Sans SC/TC) & 실물 라벨 인쇄용(Noto Sans KR) */}
+        {/* 제니트리 영문/숫자(Figtree) & 라벨 일자 'l' 폰트(Roboto) & 다국어 & 한글(Noto Sans KR) */}
         <link
-          href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;900&family=Noto+Sans+KR:wght@400;500;700;900&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Sans+TC:wght@400;500;700&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;900&family=Noto+Sans+KR:wght@400;500;700;900&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Sans+TC:wght@400;500;700&family=Roboto:wght@400;500;700;900&display=swap"
           rel="stylesheet"
         />
 
@@ -259,7 +259,7 @@ export default function RootLayout({
               /* 라벨프린터 및 A4 좌측 상단 원점(Left-Top)에 안착 */
               @page {
                 size: auto;
-                margin: 5mm;
+                margin: 3mm;
               }
 
               html, body {
@@ -270,16 +270,26 @@ export default function RootLayout({
                 height: 100% !important;
               }
 
+              .app-root {
+                background-color: #ffffff !important;
+                min-height: auto !important;
+                display: block !important;
+                margin: 0 !important;
+                padding: 0 !important;
+              }
+
               main {
                 display: block !important;
                 margin: 0 !important;
                 padding: 0 !important;
                 max-width: 100% !important;
                 width: 100% !important;
+                background-color: #ffffff !important;
               }
 
               section {
                 display: block !important;
+                align-items: stretch !important;
                 margin: 0 !important;
                 padding: 0 !important;
                 width: 100% !important;
@@ -293,6 +303,15 @@ export default function RootLayout({
                 text-align: left !important;
               }
 
+              .print-label-wrapper {
+                display: block !important;
+                align-items: flex-start !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                width: auto !important;
+                text-align: left !important;
+              }
+
               .square-label-card {
                 width: 460px !important;
                 height: 460px !important;
@@ -301,7 +320,7 @@ export default function RootLayout({
                 max-width: 460px !important;
                 max-height: 460px !important;
                 zoom: 0.65 !important;
-                margin: 5mm 0 10mm 5mm !important;
+                margin: 0 !important;
                 padding: 10px !important;
                 box-shadow: none !important;
                 border: none !important;
