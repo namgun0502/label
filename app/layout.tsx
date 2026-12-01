@@ -159,6 +159,32 @@ export default function RootLayout({
               print-color-adjust: exact;
             }
 
+            /* 숫자(0~9) 전용 폰트: 남건 요청 서식 (1 아래 받침대 있는 돋움/Dotum 계열, 소문자 l은 Roboto 일자 유지) */
+            @font-face {
+              font-family: 'JTLabelNumber';
+              src: local('Dotum'), local('돋움'), local('DotumChe'), local('돋움체'), local('Gulim'), local('굴림'), local('AppleGothic');
+              font-weight: 400;
+              unicode-range: U+0030-0039;
+            }
+            @font-face {
+              font-family: 'JTLabelNumber';
+              src: local('Dotum'), local('돋움'), local('DotumChe'), local('돋움체'), local('Gulim'), local('굴림'), local('AppleGothic');
+              font-weight: 500;
+              unicode-range: U+0030-0039;
+            }
+            @font-face {
+              font-family: 'JTLabelNumber';
+              src: local('Dotum'), local('돋움'), local('DotumChe'), local('돋움체'), local('Gulim'), local('굴림'), local('AppleGothic');
+              font-weight: 700;
+              unicode-range: U+0030-0039;
+            }
+            @font-face {
+              font-family: 'JTLabelNumber';
+              src: local('Dotum'), local('돋움'), local('DotumChe'), local('돋움체'), local('Gulim'), local('굴림'), local('AppleGothic');
+              font-weight: 900;
+              unicode-range: U+0030-0039;
+            }
+
             /* 숫자 단독 정렬 클래스 (tabular-nums) */
             .jt-num {
               font-family: var(--font-num);

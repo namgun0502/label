@@ -3,12 +3,14 @@
 import React, { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
 
-// 제품별 서식 기본값 (첫 번째 실물 인쇄본 기준: 항목 중간 500, 내용 굵게 700)
+// 제품별 서식 기본값 (첫 번째 실물 인쇄본 기준: 항목 중간 500, 내용 굵게 700, 세로 높이 100%)
 const DEFAULT_LABEL_FONT_SIZE = 26;
 const DEFAULT_CONTENT_FONT_SIZE = 40;
 const DEFAULT_ITEM_LINE_GAP = 24;
 const DEFAULT_LABEL_FONT_WEIGHT = 500;
 const DEFAULT_CONTENT_FONT_WEIGHT = 700;
+const DEFAULT_LABEL_HEIGHT_SCALE = 100;
+const DEFAULT_CONTENT_HEIGHT_SCALE = 100;
 
 // 글자 굵기 선택 옵션 (4단계)
 const FONT_WEIGHT_OPTIONS = [
@@ -34,6 +36,8 @@ interface ProductItem {
   item_line_gap?: number;
   label_font_weight?: number;
   content_font_weight?: number;
+  label_height_scale?: number;
+  content_height_scale?: number;
   created_at?: string;
 }
 
@@ -44,6 +48,8 @@ interface ProductStyle {
   item_line_gap: number;
   label_font_weight: number;
   content_font_weight: number;
+  label_height_scale: number;
+  content_height_scale: number;
 }
 
 // Supabase DB 연결 전 또는 오프라인 상태일 때 사용할 기본 제품 목록
@@ -143,6 +149,8 @@ function resolveProductStyle(product: ProductItem, localMap: Record<string, Prod
     item_line_gap: product.item_line_gap ?? localStyle?.item_line_gap ?? DEFAULT_ITEM_LINE_GAP,
     label_font_weight: product.label_font_weight ?? localStyle?.label_font_weight ?? DEFAULT_LABEL_FONT_WEIGHT,
     content_font_weight: product.content_font_weight ?? localStyle?.content_font_weight ?? DEFAULT_CONTENT_FONT_WEIGHT,
+    label_height_scale: product.label_height_scale ?? localStyle?.label_height_scale ?? DEFAULT_LABEL_HEIGHT_SCALE,
+    content_height_scale: product.content_height_scale ?? localStyle?.content_height_scale ?? DEFAULT_CONTENT_HEIGHT_SCALE,
   };
 }
 
@@ -410,12 +418,14 @@ export default function SquareLabelMakerPage() {
   const [qtyLabel, setQtyLabel] = useState("Q'TY");
   const [gwLabel, setGwLabel] = useState("G/W");
 
-  // 3. 라벨 글자 크기, 굵기, 줄 간격 상태
+  // 3. 라벨 글자 크기, 굵기, 높이 비율, 줄 간격 상태
   const [labelFontSize, setLabelFontSize] = useState<number>(DEFAULT_LABEL_FONT_SIZE);
   const [contentFontSize, setContentFontSize] = useState<number>(DEFAULT_CONTENT_FONT_SIZE);
   const [itemLineGap, setItemLineGap] = useState<number>(DEFAULT_ITEM_LINE_GAP);
   const [labelFontWeight, setLabelFontWeight] = useState<number>(DEFAULT_LABEL_FONT_WEIGHT);
   const [contentFontWeight, setContentFontWeight] = useState<number>(DEFAULT_CONTENT_FONT_WEIGHT);
+  const [labelHeightScale, setLabelHeightScale] = useState<number>(DEFAULT_LABEL_HEIGHT_SCALE);
+  const [contentHeightScale, setContentHeightScale] = useState<number>(DEFAULT_CONTENT_HEIGHT_SCALE);
 
   // 4. 화면 미리보기 및 인쇄 기준 크기: 완벽한 1:1 정사각형 460px 고정 (절대 보존)
   const PREVIEW_SIZE = 460;
@@ -428,6 +438,10 @@ export default function SquareLabelMakerPage() {
   const [products, setProducts] = useState<ProductItem[]>(DEFAULT_PRESETS);
   const [selectedProductIndex, setSelectedProductIndex] = useState<number>(0);
   const [managedProductIndex, setManagedProductIndex] = useState<number>(0);
+  const [hoveredProductIndex, setHoveredProductIndex] = useState<number | null>(null);
+  const [hoveredEditField, setHoveredEditField] = useState<
+    "labels" | "contents" | "item" | "unit" | "qty" | "gw" | null
+  >(null);
   const [isLoadingProducts, setIsLoadingProducts] = useState<boolean>(false);
   const [savingProductId, setSavingProductId] = useState<string | null>(null);
 
@@ -463,6 +477,8 @@ export default function SquareLabelMakerPage() {
     setItemLineGap(style.item_line_gap);
     setLabelFontWeight(style.label_font_weight);
     setContentFontWeight(style.content_font_weight);
+    setLabelHeightScale(style.label_height_scale);
+    setContentHeightScale(style.content_height_scale);
   };
 
   // Supabase 데이터베이스에서 제품 목록 불러오기 + 로컬 서식 병합
@@ -498,6 +514,8 @@ export default function SquareLabelMakerPage() {
           setItemLineGap(firstStyle.item_line_gap);
           setLabelFontWeight(firstStyle.label_font_weight);
           setContentFontWeight(firstStyle.content_font_weight);
+          setLabelHeightScale(firstStyle.label_height_scale);
+          setContentHeightScale(firstStyle.content_height_scale);
         }
       }
     } catch (err) {
@@ -534,7 +552,7 @@ export default function SquareLabelMakerPage() {
     }
   };
 
-  // 특정 제품(또는 현재 선택된 제품)의 서식(글자크기, 굵기, 줄간격)을 DB 및 로컬에 저장
+  // 특정 제품(또는 현재 선택된 제품)의 서식(글자크기, 굵기, 높이, 줄간격)을 DB 및 로컬에 저장
   const handleSaveProductStyle = async (targetProduct: ProductItem, index: number, customStyle?: ProductStyle) => {
     const styleToSave: ProductStyle = customStyle || {
       label_font_size: targetProduct.label_font_size ?? labelFontSize,
@@ -542,6 +560,8 @@ export default function SquareLabelMakerPage() {
       item_line_gap: targetProduct.item_line_gap ?? itemLineGap,
       label_font_weight: targetProduct.label_font_weight ?? labelFontWeight,
       content_font_weight: targetProduct.content_font_weight ?? contentFontWeight,
+      label_height_scale: targetProduct.label_height_scale ?? labelHeightScale,
+      content_height_scale: targetProduct.content_height_scale ?? contentHeightScale,
     };
 
     const keyId = targetProduct.id || targetProduct.name;
@@ -563,12 +583,14 @@ export default function SquareLabelMakerPage() {
       setItemLineGap(styleToSave.item_line_gap);
       setLabelFontWeight(styleToSave.label_font_weight);
       setContentFontWeight(styleToSave.content_font_weight);
+      setLabelHeightScale(styleToSave.label_height_scale);
+      setContentHeightScale(styleToSave.content_height_scale);
     }
 
     // 3) Supabase DB에 실제 저장 시도
     try {
       if (targetProduct.id && !targetProduct.id.startsWith("local-")) {
-        const { error } = await supabase
+        let updateResult = await supabase
           .from("label_product")
           .update({
             label_font_size: styleToSave.label_font_size,
@@ -576,9 +598,28 @@ export default function SquareLabelMakerPage() {
             item_line_gap: styleToSave.item_line_gap,
             label_font_weight: styleToSave.label_font_weight,
             content_font_weight: styleToSave.content_font_weight,
+            label_height_scale: styleToSave.label_height_scale,
+            content_height_scale: styleToSave.content_height_scale,
             updated_at: new Date().toISOString(),
           })
           .eq("id", targetProduct.id);
+
+        // 아직 003 높이 컬럼 미실행 시 기존 5개 서식 컬럼만으로 재시도
+        if (updateResult.error && updateResult.error.message.toLowerCase().includes("column")) {
+          updateResult = await supabase
+            .from("label_product")
+            .update({
+              label_font_size: styleToSave.label_font_size,
+              content_font_size: styleToSave.content_font_size,
+              item_line_gap: styleToSave.item_line_gap,
+              label_font_weight: styleToSave.label_font_weight,
+              content_font_weight: styleToSave.content_font_weight,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", targetProduct.id);
+        }
+
+        const { error } = updateResult;
 
         if (error) {
           console.warn("Supabase 서식 컬럼 업데이트 알림:", error.message);
@@ -621,6 +662,8 @@ export default function SquareLabelMakerPage() {
       item_line_gap: targetProduct.item_line_gap ?? DEFAULT_ITEM_LINE_GAP,
       label_font_weight: targetProduct.label_font_weight ?? DEFAULT_LABEL_FONT_WEIGHT,
       content_font_weight: targetProduct.content_font_weight ?? DEFAULT_CONTENT_FONT_WEIGHT,
+      label_height_scale: targetProduct.label_height_scale ?? DEFAULT_LABEL_HEIGHT_SCALE,
+      content_height_scale: targetProduct.content_height_scale ?? DEFAULT_CONTENT_HEIGHT_SCALE,
     };
 
     const cleanedProduct: ProductItem = {
@@ -708,6 +751,8 @@ export default function SquareLabelMakerPage() {
         item_line_gap: itemLineGap,
         label_font_weight: labelFontWeight,
         content_font_weight: contentFontWeight,
+        label_height_scale: labelHeightScale,
+        content_height_scale: contentHeightScale,
       };
 
       const baseProductData = {
@@ -822,6 +867,8 @@ export default function SquareLabelMakerPage() {
     setItemLineGap(DEFAULT_ITEM_LINE_GAP);
     setLabelFontWeight(DEFAULT_LABEL_FONT_WEIGHT);
     setContentFontWeight(DEFAULT_CONTENT_FONT_WEIGHT);
+    setLabelHeightScale(DEFAULT_LABEL_HEIGHT_SCALE);
+    setContentHeightScale(DEFAULT_CONTENT_HEIGHT_SCALE);
     setSelectedProductIndex(0);
     showToast("기본 라벨 설정으로 복원되었습니다.");
   };
@@ -844,6 +891,9 @@ export default function SquareLabelMakerPage() {
       itemLineGap: number;
       labelFontWeight: number;
       contentFontWeight: number;
+      labelHeightScale?: number;
+      contentHeightScale?: number;
+      highlightField?: "labels" | "contents" | "item" | "unit" | "qty" | "gw" | null;
     }
   ) => {
     const activeItem = overrideData ? overrideData.item : itemText;
@@ -855,6 +905,27 @@ export default function SquareLabelMakerPage() {
     const activeGap = overrideData ? overrideData.itemLineGap : itemLineGap;
     const activeLabelWeight = overrideData ? overrideData.labelFontWeight : labelFontWeight;
     const activeContentWeight = overrideData ? overrideData.contentFontWeight : contentFontWeight;
+    const activeLabelHeight = overrideData?.labelHeightScale ?? labelHeightScale;
+    const activeContentHeight = overrideData?.contentHeightScale ?? contentHeightScale;
+    const activeHighlight = overrideData?.highlightField ?? null;
+
+    // 편집 항목 위 호버 시 라벨 미리보기의 해당 칸 강조 헬퍼
+    const getHighlightStyle = (target: "labels" | "item" | "unit" | "qty" | "gw"): React.CSSProperties => {
+      const isHighlighted =
+        target === "labels"
+          ? activeHighlight === "labels"
+          : activeHighlight === "contents" || activeHighlight === target;
+      return isHighlighted
+        ? {
+            backgroundColor: "#EEF3FE",
+            boxShadow: "inset 0 0 0 2px #305CDE",
+            transition: "background-color 160ms ease, box-shadow 160ms ease",
+          }
+        : {
+            backgroundColor: "#ffffff",
+            transition: "background-color 160ms ease, box-shadow 160ms ease",
+          };
+    };
 
     const itemLines = activeItem.split("\n");
 
@@ -866,8 +937,8 @@ export default function SquareLabelMakerPage() {
       gw:   Math.round(tableInnerH * 0.175), // 77px
     };
 
-    // 소문자 'l' 직선 일자 보장 + 4단계 굵기(400/500/700/900) 모두 구분되는 폰트 스택
-    const labelFontFamily = "'Roboto', 'Arial', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif";
+    // 숫자(0~9)만 돋움 계열('JTLabelNumber')로 표시하고, 영문 소문자 'l' 은 Roboto/Arial 일자 유지
+    const labelFontFamily = "'JTLabelNumber', 'Roboto', 'Arial', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif";
 
     const leftCellStyle: React.CSSProperties = {
       border: "1.5px solid #000000",
@@ -877,9 +948,9 @@ export default function SquareLabelMakerPage() {
       fontSize: `${activeLabelSize}px`,
       color: "#000000",
       letterSpacing: "0.3px",
-      backgroundColor: "#ffffff",
       padding: "4px 2px",
       overflow: "hidden",
+      ...getHighlightStyle("labels"),
     };
 
     const leftInputStyle: React.CSSProperties = {
@@ -893,6 +964,8 @@ export default function SquareLabelMakerPage() {
       color: "#000000",
       fontFamily: "inherit",
       cursor: isModal ? "default" : "text",
+      transform: activeLabelHeight !== 100 ? `scaleY(${activeLabelHeight / 100})` : undefined,
+      transformOrigin: "center center",
     };
 
     const rightInputStyle: React.CSSProperties = {
@@ -906,6 +979,8 @@ export default function SquareLabelMakerPage() {
       fontFamily: "inherit",
       padding: 0,
       cursor: isModal ? "default" : "text",
+      transform: activeContentHeight !== 100 ? `scaleY(${activeContentHeight / 100})` : undefined,
+      transformOrigin: "left center",
     };
 
     return (
@@ -950,6 +1025,7 @@ export default function SquareLabelMakerPage() {
                 fontSize: `${activeContentSize}px`,
                 color: "#000000",
                 overflow: "hidden",
+                ...getHighlightStyle("item"),
               }}
             >
               <div
@@ -970,6 +1046,8 @@ export default function SquareLabelMakerPage() {
                       whiteSpace: "pre",
                       wordBreak: "keep-all",
                       letterSpacing: "0.3px",
+                      transform: activeContentHeight !== 100 ? `scaleY(${activeContentHeight / 100})` : undefined,
+                      transformOrigin: "left center",
                     }}
                   >
                     {line.length > 0 ? line : "\u00A0"}
@@ -1000,6 +1078,7 @@ export default function SquareLabelMakerPage() {
                 fontSize: `${activeContentSize}px`,
                 color: "#000000",
                 overflow: "hidden",
+                ...getHighlightStyle("unit"),
               }}
             >
               <input
@@ -1033,6 +1112,7 @@ export default function SquareLabelMakerPage() {
                 fontSize: `${activeContentSize}px`,
                 color: "#000000",
                 overflow: "hidden",
+                ...getHighlightStyle("qty"),
               }}
             >
               <input
@@ -1066,6 +1146,7 @@ export default function SquareLabelMakerPage() {
                 fontSize: `${activeContentSize}px`,
                 color: "#000000",
                 overflow: "hidden",
+                ...getHighlightStyle("gw"),
               }}
             >
               <input
@@ -1085,6 +1166,8 @@ export default function SquareLabelMakerPage() {
   const currentProduct = products[selectedProductIndex];
   const safeManagedIndex = Math.min(managedProductIndex, Math.max(0, products.length - 1));
   const managedProduct = products[safeManagedIndex];
+  const isHoveringOtherProduct = hoveredProductIndex !== null && hoveredProductIndex !== safeManagedIndex && Boolean(products[hoveredProductIndex]);
+  const previewProduct = isHoveringOtherProduct && hoveredProductIndex !== null ? products[hoveredProductIndex] : managedProduct;
 
   return (
     <div
@@ -1546,6 +1629,8 @@ export default function SquareLabelMakerPage() {
                         item_line_gap: itemLineGap,
                         label_font_weight: labelFontWeight,
                         content_font_weight: contentFontWeight,
+                        label_height_scale: labelHeightScale,
+                        content_height_scale: contentHeightScale,
                       })
                     }
                     className="jt-btn jt-btn-accent"
@@ -1587,7 +1672,7 @@ export default function SquareLabelMakerPage() {
               )}
             </div>
 
-            {/* 글자 크기 및 글자 굵기 조절 컨트롤 */}
+            {/* 글자 크기, 굵기, 높이 조절 컨트롤 */}
             <div style={{ display: "flex", flexDirection: "column", gap: "10px", marginBottom: "20px" }}>
               <StepperControl
                 icon="text_fields"
@@ -1596,6 +1681,16 @@ export default function SquareLabelMakerPage() {
                 value={labelFontSize}
                 onDecrease={() => setLabelFontSize((prev) => Math.max(14, prev - 2))}
                 onIncrease={() => setLabelFontSize((prev) => Math.min(32, prev + 2))}
+              />
+
+              <StepperControl
+                icon="height"
+                title="항목명 글씨높이 (세로 비율)"
+                description="좌측 항목명의 글씨 키를 위아래로 조절합니다"
+                value={labelHeightScale}
+                unit="%"
+                onDecrease={() => setLabelHeightScale((prev) => Math.max(70, prev - 5))}
+                onIncrease={() => setLabelHeightScale((prev) => Math.min(150, prev + 5))}
               />
 
               <WeightSelector
@@ -1613,6 +1708,16 @@ export default function SquareLabelMakerPage() {
                 value={contentFontSize}
                 onDecrease={() => setContentFontSize((prev) => Math.max(16, prev - 2))}
                 onIncrease={() => setContentFontSize((prev) => Math.min(48, prev + 2))}
+              />
+
+              <StepperControl
+                icon="height"
+                title="내용 글씨높이 (1·2·3·4번 통일)"
+                description="가로는 유지하고 글씨의 세로 높이만 조절합니다"
+                value={contentHeightScale}
+                unit="%"
+                onDecrease={() => setContentHeightScale((prev) => Math.max(70, prev - 5))}
+                onIncrease={() => setContentHeightScale((prev) => Math.min(150, prev + 5))}
               />
 
               <WeightSelector
@@ -2004,6 +2109,7 @@ export default function SquareLabelMakerPage() {
               <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
                 {products.map((product, idx) => {
                   const isActive = idx === safeManagedIndex;
+                  const isHovered = idx === hoveredProductIndex;
                   const pLabelSize = product.label_font_size ?? DEFAULT_LABEL_FONT_SIZE;
                   const pContentSize = product.content_font_size ?? DEFAULT_CONTENT_FONT_SIZE;
                   return (
@@ -2011,14 +2117,24 @@ export default function SquareLabelMakerPage() {
                       key={product.id || idx}
                       type="button"
                       onClick={() => setManagedProductIndex(idx)}
+                      onMouseEnter={() => setHoveredProductIndex(idx)}
+                      onMouseLeave={() => setHoveredProductIndex(null)}
                       className="jt-btn"
                       style={{
                         width: "100%",
                         textAlign: "left",
                         padding: "10px 12px",
                         borderRadius: "var(--r-md)",
-                        border: isActive ? "1.5px solid var(--color-accent)" : "1px solid transparent",
-                        backgroundColor: isActive ? "var(--color-accent-bg)" : "var(--gray-50)",
+                        border: isActive
+                          ? "1.5px solid var(--color-accent)"
+                          : isHovered
+                          ? "1.5px solid var(--color-accent-hover)"
+                          : "1px solid transparent",
+                        backgroundColor: isActive
+                          ? "var(--color-accent-bg)"
+                          : isHovered
+                          ? "#F3F6FE"
+                          : "var(--gray-50)",
                         cursor: "pointer",
                         display: "flex",
                         flexDirection: "column",
@@ -2218,7 +2334,10 @@ export default function SquareLabelMakerPage() {
                     />
                   </div>
 
-                  <div>
+                  <div
+                    onMouseEnter={() => setHoveredEditField("item")}
+                    onMouseLeave={() => setHoveredEditField(null)}
+                  >
                     <label
                       style={{
                         display: "block",
@@ -2249,7 +2368,10 @@ export default function SquareLabelMakerPage() {
                     />
                   </div>
 
-                  <div>
+                  <div
+                    onMouseEnter={() => setHoveredEditField("unit")}
+                    onMouseLeave={() => setHoveredEditField(null)}
+                  >
                     <label
                       style={{
                         display: "block",
@@ -2280,7 +2402,10 @@ export default function SquareLabelMakerPage() {
                   </div>
 
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
-                    <div>
+                    <div
+                      onMouseEnter={() => setHoveredEditField("qty")}
+                      onMouseLeave={() => setHoveredEditField(null)}
+                    >
                       <label
                         style={{
                           display: "block",
@@ -2309,7 +2434,10 @@ export default function SquareLabelMakerPage() {
                         }}
                       />
                     </div>
-                    <div>
+                    <div
+                      onMouseEnter={() => setHoveredEditField("gw")}
+                      onMouseLeave={() => setHoveredEditField(null)}
+                    >
                       <label
                         style={{
                           display: "block",
@@ -2342,66 +2470,129 @@ export default function SquareLabelMakerPage() {
 
                   <hr style={{ border: "none", borderTop: "1px solid var(--color-split)", margin: "4px 0" }} />
 
-                  {/* 서식 조절 5종 */}
+                  {/* 서식 조절 7종 (항목 위 마우스 호버 시 미리보기의 해당 셀 강조) */}
                   {(() => {
                     const pLabelSize = managedProduct.label_font_size ?? DEFAULT_LABEL_FONT_SIZE;
                     const pContentSize = managedProduct.content_font_size ?? DEFAULT_CONTENT_FONT_SIZE;
                     const pGap = managedProduct.item_line_gap ?? DEFAULT_ITEM_LINE_GAP;
                     const pLabelWeight = managedProduct.label_font_weight ?? DEFAULT_LABEL_FONT_WEIGHT;
                     const pContentWeight = managedProduct.content_font_weight ?? DEFAULT_CONTENT_FONT_WEIGHT;
+                    const pLabelHeight = managedProduct.label_height_scale ?? DEFAULT_LABEL_HEIGHT_SCALE;
+                    const pContentHeight = managedProduct.content_height_scale ?? DEFAULT_CONTENT_HEIGHT_SCALE;
 
                     return (
                       <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                        <StepperControl
-                          compact
-                          icon="text_fields"
-                          title="항목명 글자크기"
-                          value={pLabelSize}
-                          onDecrease={() =>
-                            updateProductInList(safeManagedIndex, { label_font_size: Math.max(14, pLabelSize - 2) })
-                          }
-                          onIncrease={() =>
-                            updateProductInList(safeManagedIndex, { label_font_size: Math.min(32, pLabelSize + 2) })
-                          }
-                        />
-                        <WeightSelector
-                          compact
-                          icon="format_bold"
-                          title="항목명 굵기"
-                          value={pLabelWeight}
-                          onChange={(w) => updateProductInList(safeManagedIndex, { label_font_weight: w })}
-                        />
-                        <StepperControl
-                          compact
-                          icon="format_size"
-                          title="내용 글자크기 (1~4번)"
-                          value={pContentSize}
-                          onDecrease={() =>
-                            updateProductInList(safeManagedIndex, { content_font_size: Math.max(16, pContentSize - 2) })
-                          }
-                          onIncrease={() =>
-                            updateProductInList(safeManagedIndex, { content_font_size: Math.min(48, pContentSize + 2) })
-                          }
-                        />
-                        <WeightSelector
-                          compact
-                          icon="format_bold"
-                          title="내용 굵기"
-                          value={pContentWeight}
-                          onChange={(w) => updateProductInList(safeManagedIndex, { content_font_weight: w })}
-                        />
-                        <StepperControl
-                          compact
-                          icon="format_line_spacing"
-                          title="제품명 3줄 간격"
-                          value={pGap}
-                          onDecrease={() =>
-                            updateProductInList(safeManagedIndex, { item_line_gap: Math.max(4, pGap - 3) })
-                          }
-                          onIncrease={() =>
-                            updateProductInList(safeManagedIndex, { item_line_gap: Math.min(40, pGap + 3) })
-                          }
-                        />
+                        <div
+                          onMouseEnter={() => setHoveredEditField("labels")}
+                          onMouseLeave={() => setHoveredEditField(null)}
+                        >
+                          <StepperControl
+                            compact
+                            icon="text_fields"
+                            title="항목명 글자크기"
+                            value={pLabelSize}
+                            onDecrease={() =>
+                              updateProductInList(safeManagedIndex, { label_font_size: Math.max(14, pLabelSize - 2) })
+                            }
+                            onIncrease={() =>
+                              updateProductInList(safeManagedIndex, { label_font_size: Math.min(32, pLabelSize + 2) })
+                            }
+                          />
+                        </div>
+                        <div
+                          onMouseEnter={() => setHoveredEditField("labels")}
+                          onMouseLeave={() => setHoveredEditField(null)}
+                        >
+                          <StepperControl
+                            compact
+                            icon="height"
+                            title="항목명 글씨높이"
+                            value={pLabelHeight}
+                            unit="%"
+                            onDecrease={() =>
+                              updateProductInList(safeManagedIndex, { label_height_scale: Math.max(70, pLabelHeight - 5) })
+                            }
+                            onIncrease={() =>
+                              updateProductInList(safeManagedIndex, { label_height_scale: Math.min(150, pLabelHeight + 5) })
+                            }
+                          />
+                        </div>
+                        <div
+                          onMouseEnter={() => setHoveredEditField("labels")}
+                          onMouseLeave={() => setHoveredEditField(null)}
+                        >
+                          <WeightSelector
+                            compact
+                            icon="format_bold"
+                            title="항목명 굵기"
+                            value={pLabelWeight}
+                            onChange={(w) => updateProductInList(safeManagedIndex, { label_font_weight: w })}
+                          />
+                        </div>
+                        <div
+                          onMouseEnter={() => setHoveredEditField("contents")}
+                          onMouseLeave={() => setHoveredEditField(null)}
+                        >
+                          <StepperControl
+                            compact
+                            icon="format_size"
+                            title="내용 글자크기 (1~4번)"
+                            value={pContentSize}
+                            onDecrease={() =>
+                              updateProductInList(safeManagedIndex, { content_font_size: Math.max(16, pContentSize - 2) })
+                            }
+                            onIncrease={() =>
+                              updateProductInList(safeManagedIndex, { content_font_size: Math.min(48, pContentSize + 2) })
+                            }
+                          />
+                        </div>
+                        <div
+                          onMouseEnter={() => setHoveredEditField("contents")}
+                          onMouseLeave={() => setHoveredEditField(null)}
+                        >
+                          <StepperControl
+                            compact
+                            icon="height"
+                            title="내용 글씨높이 (1~4번)"
+                            value={pContentHeight}
+                            unit="%"
+                            onDecrease={() =>
+                              updateProductInList(safeManagedIndex, { content_height_scale: Math.max(70, pContentHeight - 5) })
+                            }
+                            onIncrease={() =>
+                              updateProductInList(safeManagedIndex, { content_height_scale: Math.min(150, pContentHeight + 5) })
+                            }
+                          />
+                        </div>
+                        <div
+                          onMouseEnter={() => setHoveredEditField("contents")}
+                          onMouseLeave={() => setHoveredEditField(null)}
+                        >
+                          <WeightSelector
+                            compact
+                            icon="format_bold"
+                            title="내용 굵기"
+                            value={pContentWeight}
+                            onChange={(w) => updateProductInList(safeManagedIndex, { content_font_weight: w })}
+                          />
+                        </div>
+                        <div
+                          onMouseEnter={() => setHoveredEditField("item")}
+                          onMouseLeave={() => setHoveredEditField(null)}
+                        >
+                          <StepperControl
+                            compact
+                            icon="format_line_spacing"
+                            title="제품명 3줄 간격"
+                            value={pGap}
+                            onDecrease={() =>
+                              updateProductInList(safeManagedIndex, { item_line_gap: Math.max(4, pGap - 3) })
+                            }
+                            onIncrease={() =>
+                              updateProductInList(safeManagedIndex, { item_line_gap: Math.min(40, pGap + 3) })
+                            }
+                          />
+                        </div>
                       </div>
                     );
                   })()}
@@ -2424,6 +2615,7 @@ export default function SquareLabelMakerPage() {
                       display: "flex",
                       justifyContent: "space-between",
                       alignItems: "center",
+                      gap: "8px",
                     }}
                   >
                     <span
@@ -2439,6 +2631,22 @@ export default function SquareLabelMakerPage() {
                       <JtIcon name="straighten" size={18} color="var(--gray-600)" />
                       <span>실시간 라벨 미리보기 (1:1 규격)</span>
                     </span>
+
+                    {isHoveringOtherProduct && previewProduct && (
+                      <span
+                        style={{
+                          fontSize: "11px",
+                          fontWeight: 700,
+                          color: "var(--color-accent-text)",
+                          backgroundColor: "var(--color-accent-bg)",
+                          border: "1px solid var(--color-accent-border)",
+                          padding: "2px 8px",
+                          borderRadius: "var(--r-sm)",
+                        }}
+                      >
+                        미리보기: {previewProduct.name}
+                      </span>
+                    )}
                   </div>
 
                   <div
@@ -2448,25 +2656,29 @@ export default function SquareLabelMakerPage() {
                       backgroundColor: "#ffffff",
                       padding: "10px",
                       borderRadius: "var(--r-sm)",
-                      border: "1px solid var(--gray-200)",
+                      border: isHoveringOtherProduct ? "1.5px solid var(--color-accent)" : "1px solid var(--gray-200)",
                       boxShadow: "var(--shadow-2)",
                       position: "relative",
                       display: "flex",
                       flexDirection: "column",
                       justifyContent: "center",
                       boxSizing: "border-box",
+                      transition: "border-color 160ms ease",
                     }}
                   >
                     {renderLabelContent(true, {
-                      item: managedProduct.item,
-                      unit: managedProduct.unit,
-                      qty: managedProduct.qty,
-                      gw: managedProduct.gw,
-                      labelFontSize: managedProduct.label_font_size ?? DEFAULT_LABEL_FONT_SIZE,
-                      contentFontSize: managedProduct.content_font_size ?? DEFAULT_CONTENT_FONT_SIZE,
-                      itemLineGap: managedProduct.item_line_gap ?? DEFAULT_ITEM_LINE_GAP,
-                      labelFontWeight: managedProduct.label_font_weight ?? DEFAULT_LABEL_FONT_WEIGHT,
-                      contentFontWeight: managedProduct.content_font_weight ?? DEFAULT_CONTENT_FONT_WEIGHT,
+                      item: previewProduct.item,
+                      unit: previewProduct.unit,
+                      qty: previewProduct.qty,
+                      gw: previewProduct.gw,
+                      labelFontSize: previewProduct.label_font_size ?? DEFAULT_LABEL_FONT_SIZE,
+                      contentFontSize: previewProduct.content_font_size ?? DEFAULT_CONTENT_FONT_SIZE,
+                      itemLineGap: previewProduct.item_line_gap ?? DEFAULT_ITEM_LINE_GAP,
+                      labelFontWeight: previewProduct.label_font_weight ?? DEFAULT_LABEL_FONT_WEIGHT,
+                      contentFontWeight: previewProduct.content_font_weight ?? DEFAULT_CONTENT_FONT_WEIGHT,
+                      labelHeightScale: previewProduct.label_height_scale ?? DEFAULT_LABEL_HEIGHT_SCALE,
+                      contentHeightScale: previewProduct.content_height_scale ?? DEFAULT_CONTENT_HEIGHT_SCALE,
+                      highlightField: isHoveringOtherProduct ? null : hoveredEditField,
                     })}
                   </div>
 
@@ -2482,10 +2694,10 @@ export default function SquareLabelMakerPage() {
                     }}
                   >
                     <span>
-                      항목 {managedProduct.label_font_size ?? DEFAULT_LABEL_FONT_SIZE}px(
-                      {managedProduct.label_font_weight ?? DEFAULT_LABEL_FONT_WEIGHT}) / 내용{" "}
-                      {managedProduct.content_font_size ?? DEFAULT_CONTENT_FONT_SIZE}px(
-                      {managedProduct.content_font_weight ?? DEFAULT_CONTENT_FONT_WEIGHT})
+                      항목 {previewProduct.label_font_size ?? DEFAULT_LABEL_FONT_SIZE}px(
+                      {previewProduct.label_font_weight ?? DEFAULT_LABEL_FONT_WEIGHT}) / 내용{" "}
+                      {previewProduct.content_font_size ?? DEFAULT_CONTENT_FONT_SIZE}px(
+                      {previewProduct.content_font_weight ?? DEFAULT_CONTENT_FONT_WEIGHT})
                     </span>
                     <span>수정 후 반드시 [변경사항 저장] 클릭</span>
                   </div>
