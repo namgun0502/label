@@ -78,14 +78,11 @@ export default function SquareLabelMakerPage() {
   // 6. 화면 미리보기 및 인쇄 기준 크기: 완벽한 1:1 정사각형 460px 고정
   const PREVIEW_SIZE = 460;
 
-  // 7. 인쇄 출력 매수 설정 (기본 1장)
-  const [printCopies, setPrintCopies] = useState<number>(1);
-
-  // 8. 인쇄 미리보기 전용 모달 상태
+  // 7. 인쇄 미리보기 전용 모달 상태
   const [showPrintPreviewModal, setShowPrintPreviewModal] = useState<boolean>(false);
   const [showGuideLines, setShowGuideLines] = useState<boolean>(true);
 
-  // 9. 제품 데이터베이스(Supabase) 연동 상태
+  // 8. 제품 데이터베이스(Supabase) 연동 상태
   const [products, setProducts] = useState<ProductItem[]>(DEFAULT_PRESETS);
   const [selectedProductIndex, setSelectedProductIndex] = useState<number>(0);
   const [isLoadingProducts, setIsLoadingProducts] = useState<boolean>(false);
@@ -982,34 +979,6 @@ export default function SquareLabelMakerPage() {
               }}
             />
           </div>
-
-          {/* 출력 매수 설정 */}
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", paddingTop: "0.5rem", borderTop: "1px solid #f1f5f9" }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <label style={{ fontSize: "0.85rem", fontWeight: "600", color: "#475569" }}>
-                출력 매수:
-              </label>
-              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                <button
-                  type="button"
-                  onClick={() => setPrintCopies((prev) => Math.max(1, prev - 1))}
-                  style={{ width: "2rem", height: "2rem", borderRadius: "0.375rem", border: "1px solid #cbd5e1", backgroundColor: "#f8fafc", cursor: "pointer", fontWeight: "700" }}
-                >
-                  -
-                </button>
-                <span style={{ minWidth: "3rem", textAlign: "center", fontWeight: "700", fontSize: "1rem" }}>
-                  {printCopies}장
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setPrintCopies((prev) => Math.min(50, prev + 1))}
-                  style={{ width: "2rem", height: "2rem", borderRadius: "0.375rem", border: "1px solid #cbd5e1", backgroundColor: "#f8fafc", cursor: "pointer", fontWeight: "700" }}
-                >
-                  +
-                </button>
-              </div>
-            </div>
-          </div>
         </section>
 
         {/* [우측 패널]: 실제 실물 서식 1:1 매칭 미리보기 & 인쇄 기준 영역 */}
@@ -1062,46 +1031,44 @@ export default function SquareLabelMakerPage() {
             실제 인쇄 시 출력되는 카드 컨테이너:
             화면 우측에서 보고 있는 실물 서식 형태 그대로 출력됩니다.
           */}
-          <div className="print-container" style={{ width: "100%", display: "flex", flexDirection: "column", alignItems: "center", gap: "25px" }}>
-            {Array.from({ length: printCopies }).map((_, copyIndex) => (
-              <div key={copyIndex} style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
-                <div
-                  className="square-label-card"
-                  style={{
-                    width: `${PREVIEW_SIZE}px`,
-                    height: `${PREVIEW_SIZE}px`,
-                    backgroundColor: "#ffffff",
-                    padding: "10px",
-                    borderRadius: "4px",
-                    boxShadow: "0 10px 25px rgba(0,0,0,0.08)",
-                    position: "relative",
-                    display: "flex",
-                    flexDirection: "column",
-                    justifyContent: "center",
-                    boxSizing: "border-box",
-                  }}
-                >
-                  {/* 실물 일치 라벨 표 (카드 내부에는 오직 라벨 표만 위치하여 모달과 100% 동일한 높이 보장) */}
-                  {renderLabelContent()}
-                </div>
-
-                {/* 라벨 하단 안내 (카드 외부에 위치시켜 카드의 실제 표 높이가 줄어들지 않도록 분리) */}
-                <div
-                  className="no-print"
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    width: `${PREVIEW_SIZE}px`,
-                    marginTop: "8px",
-                    fontSize: "11px",
-                    color: "#94a3b8",
-                  }}
-                >
-                  <span>프린트 기준 서식 (항목 {labelFontSize}px / 줄간격 {itemLineGap}px)</span>
-                  <span>{copyIndex + 1} / {printCopies} 장</span>
-                </div>
+          <div className="print-container" style={{ width: "100%", display: "flex", flexDirection: "column", alignItems: "center" }}>
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+              <div
+                className="square-label-card"
+                style={{
+                  width: `${PREVIEW_SIZE}px`,
+                  height: `${PREVIEW_SIZE}px`,
+                  backgroundColor: "#ffffff",
+                  padding: "10px",
+                  borderRadius: "4px",
+                  boxShadow: "0 10px 25px rgba(0,0,0,0.08)",
+                  position: "relative",
+                  display: "flex",
+                  flexDirection: "column",
+                  justifyContent: "center",
+                  boxSizing: "border-box",
+                }}
+              >
+                {/* 실물 일치 라벨 표 (카드 내부에는 오직 라벨 표만 위치하여 모달과 100% 동일한 높이 보장) */}
+                {renderLabelContent()}
               </div>
-            ))}
+
+              {/* 라벨 하단 안내 (카드 외부에 위치시켜 카드의 실제 표 높이가 줄어들지 않도록 분리) */}
+              <div
+                className="no-print"
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  width: `${PREVIEW_SIZE}px`,
+                  marginTop: "8px",
+                  fontSize: "11px",
+                  color: "#94a3b8",
+                }}
+              >
+                <span>프린트 기준 서식 (항목 {labelFontSize}px / 줄간격 {itemLineGap}px)</span>
+                <span>실물 서식 1:1 인쇄 규격</span>
+              </div>
+            </div>
           </div>
         </section>
       </main>
@@ -1202,9 +1169,6 @@ export default function SquareLabelMakerPage() {
                 <span style={{ fontSize: "0.85rem", fontWeight: "700", color: "#334155" }}>
                   출력 규격: <span style={{ color: "#16a34a" }}>실물서식 기준 100% 매칭</span>
                 </span>
-                <span style={{ fontSize: "0.85rem", color: "#64748b" }}>
-                  출력 매수: <b>{printCopies}장</b>
-                </span>
                 <label style={{ display: "flex", alignItems: "center", gap: "0.3rem", fontSize: "0.85rem", color: "#475569", cursor: "pointer" }}>
                   <input
                     type="checkbox"
@@ -1233,57 +1197,54 @@ export default function SquareLabelMakerPage() {
                 gap: "1.5rem",
               }}
             >
-              {Array.from({ length: printCopies }).map((_, idx) => (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  position: "relative",
+                }}
+              >
+                <span style={{ fontSize: "0.75rem", fontWeight: "700", color: "#475569", marginBottom: "0.4rem" }}>
+                  [ 실물 서식 라벨 인쇄 규격 ]
+                </span>
+
+                {/* 화면 우측 실물 서식과 100% 동일한 크기와 스타일의 카드 (정사각형 1:1) */}
                 <div
-                  key={idx}
                   style={{
+                    width: `${PREVIEW_SIZE}px`,
+                    height: `${PREVIEW_SIZE}px`,
+                    backgroundColor: "#ffffff",
+                    borderRadius: "4px",
+                    padding: "10px",
+                    boxShadow: "0 10px 25px rgba(0, 0, 0, 0.15)",
+                    position: "relative",
                     display: "flex",
                     flexDirection: "column",
-                    alignItems: "center",
-                    position: "relative",
+                    justifyContent: "center",
+                    border: showGuideLines ? "1px dashed #3b82f6" : "none",
+                    boxSizing: "border-box",
                   }}
                 >
-                  <span style={{ fontSize: "0.75rem", fontWeight: "700", color: "#475569", marginBottom: "0.4rem" }}>
-                    [ 출력 스티커 {idx + 1} / {printCopies} ]
-                  </span>
+                  {showGuideLines && (
+                    <span
+                      style={{
+                        position: "absolute",
+                        top: "-18px",
+                        left: "2px",
+                        fontSize: "11px",
+                        color: "#2563eb",
+                        fontWeight: "700",
+                      }}
+                    >
+                      📐 실물 서식 출력 경계선 (1:1 정사각형 규격)
+                    </span>
+                  )}
 
-                  {/* 화면 우측 실물 서식과 100% 동일한 크기와 스타일의 카드 (정사각형 1:1) */}
-                  <div
-                    style={{
-                      width: `${PREVIEW_SIZE}px`,
-                      height: `${PREVIEW_SIZE}px`,
-                      backgroundColor: "#ffffff",
-                      borderRadius: "4px",
-                      padding: "10px",
-                      boxShadow: "0 10px 25px rgba(0, 0, 0, 0.15)",
-                      position: "relative",
-                      display: "flex",
-                      flexDirection: "column",
-                      justifyContent: "center",
-                      border: showGuideLines ? "1px dashed #3b82f6" : "none",
-                      boxSizing: "border-box",
-                    }}
-                  >
-                    {showGuideLines && (
-                      <span
-                        style={{
-                          position: "absolute",
-                          top: "-18px",
-                          left: "2px",
-                          fontSize: "11px",
-                          color: "#2563eb",
-                          fontWeight: "700",
-                        }}
-                      >
-                        📐 실물 서식 출력 경계선 (1:1 정사각형 규격)
-                      </span>
-                    )}
-
-                    {/* 모달에서는 isModal=true 를 넘겨서 읽기 전용으로 렌더링 */}
-                    {renderLabelContent(true)}
-                  </div>
+                  {/* 모달에서는 isModal=true 를 넘겨서 읽기 전용으로 렌더링 */}
+                  {renderLabelContent(true)}
                 </div>
-              ))}
+              </div>
             </div>
 
             {/* 모달 하단 버튼 액션 영역 */}
