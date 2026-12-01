@@ -347,6 +347,8 @@ export default function RootLayout({
 
               .square-label-table td {
                 border: 1.5px solid #000000 !important;
+                background-color: #ffffff !important;
+                box-shadow: none !important;
               }
             }
           `
