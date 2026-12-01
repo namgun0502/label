@@ -316,10 +316,11 @@ export default function SquareLabelMakerPage() {
     try {
       const newProductData = {
         name: newProductName.trim(),
-        item: newItemText.trim(),
-        unit: newUnitText.trim() || "3mlx5ea/BOX",
-        qty: newQtyText.trim() || "60 BOX",
-        gw: newGwText.trim() || "8.5KG",
+        // 줄 시작 띄어쓰기를 보존하기 위해 앞뒤 빈 줄바꿈만 정리
+        item: newItemText.replace(/^\r?\n+|\r?\n+$/g, ""),
+        unit: newUnitText.trim() ? newUnitText : "3mlx5ea/BOX",
+        qty: newQtyText.trim() ? newQtyText : "60 BOX",
+        gw: newGwText.trim() ? newGwText : "8.5KG",
       };
 
       // 1) Supabase에 저장 시도
@@ -521,12 +522,12 @@ export default function SquareLabelMakerPage() {
                     key={lineIdx}
                     style={{
                       lineHeight: "1.1",
-                      whiteSpace: "nowrap",
+                      whiteSpace: "pre",
                       wordBreak: "keep-all",
                       letterSpacing: "0.5px",
                     }}
                   >
-                    {line}
+                    {line.length > 0 ? line : "\u00A0"}
                   </div>
                 ))}
               </div>
