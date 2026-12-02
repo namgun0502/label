@@ -11,6 +11,9 @@ const DEFAULT_LABEL_FONT_WEIGHT = 500;
 const DEFAULT_CONTENT_FONT_WEIGHT = 700;
 const DEFAULT_LABEL_HEIGHT_SCALE = 100;
 const DEFAULT_CONTENT_HEIGHT_SCALE = 100;
+const DEFAULT_PRINT_SCALE = 65; // 인쇄 시 전체 출력 배율 (%, 기본 65% ≈ 80mm)
+const DEFAULT_LABEL_WIDTH_RATIO = 100; // 라벨 가로 폭 비율 (%, 기본 100% = 460px)
+const DEFAULT_LABEL_HEIGHT_RATIO = 100; // 라벨 세로 높이 비율 (%, 기본 100% = 460px)
 
 // 글자 굵기 선택 옵션 (4단계)
 const FONT_WEIGHT_OPTIONS = [
@@ -61,6 +64,9 @@ interface ProductItem {
   unit_font_weight?: number;
   qty_font_weight?: number;
   gw_font_weight?: number;
+  print_scale?: number;
+  label_width_ratio?: number;
+  label_height_ratio?: number;
   created_at?: string;
 }
 
@@ -85,6 +91,9 @@ interface ProductStyle {
   unit_font_weight: number;
   qty_font_weight: number;
   gw_font_weight: number;
+  print_scale: number;
+  label_width_ratio: number;
+  label_height_ratio: number;
 }
 
 // 기본 표준 서식 생성 헬퍼
@@ -109,6 +118,9 @@ function createDefaultStyle(): ProductStyle {
     unit_font_weight: DEFAULT_CONTENT_FONT_WEIGHT,
     qty_font_weight: DEFAULT_CONTENT_FONT_WEIGHT,
     gw_font_weight: DEFAULT_CONTENT_FONT_WEIGHT,
+    print_scale: DEFAULT_PRINT_SCALE,
+    label_width_ratio: DEFAULT_LABEL_WIDTH_RATIO,
+    label_height_ratio: DEFAULT_LABEL_HEIGHT_RATIO,
   };
 }
 
@@ -207,6 +219,34 @@ function resolveProductStyle(product: ProductItem, localMap: Record<string, Prod
     unit_font_weight: product.unit_font_weight ?? localStyle?.unit_font_weight ?? baseWeight,
     qty_font_weight: product.qty_font_weight ?? localStyle?.qty_font_weight ?? baseWeight,
     gw_font_weight: product.gw_font_weight ?? localStyle?.gw_font_weight ?? baseWeight,
+    print_scale: product.print_scale ?? localStyle?.print_scale ?? DEFAULT_PRINT_SCALE,
+    label_width_ratio: product.label_width_ratio ?? localStyle?.label_width_ratio ?? DEFAULT_LABEL_WIDTH_RATIO,
+    label_height_ratio: product.label_height_ratio ?? localStyle?.label_height_ratio ?? DEFAULT_LABEL_HEIGHT_RATIO,
+  };
+}
+
+// 라벨 기준 크기(460px)에 가로·세로 비율과 인쇄 배율을 곱해 실측 px 및 예상 mm를 계산하는 헬퍼
+function computeLabelMetrics(style: ProductStyle, basePreviewSize = 460) {
+  const widthRatio = style.label_width_ratio ?? DEFAULT_LABEL_WIDTH_RATIO;
+  const heightRatio = style.label_height_ratio ?? DEFAULT_LABEL_HEIGHT_RATIO;
+  const printScale = style.print_scale ?? DEFAULT_PRINT_SCALE;
+
+  const cardWidth = Math.round(basePreviewSize * (widthRatio / 100));
+  const cardHeight = Math.round(basePreviewSize * (heightRatio / 100));
+  const printZoom = Number((printScale / 100).toFixed(2));
+  // 기본 100%(460px) × 65% 인쇄 시 약 80mm 기준 비례 계산
+  const approxWidthMm = Math.round(80 * (widthRatio / 100) * (printScale / DEFAULT_PRINT_SCALE));
+  const approxHeightMm = Math.round(80 * (heightRatio / 100) * (printScale / DEFAULT_PRINT_SCALE));
+
+  return {
+    cardWidth,
+    cardHeight,
+    printZoom,
+    printScale,
+    widthRatio,
+    heightRatio,
+    approxWidthMm,
+    approxHeightMm,
   };
 }
 
@@ -218,6 +258,34 @@ async function updateProductInSupabaseSafe(
 ) {
   const fullPayload = { ...basePayload, ...style, updated_at: new Date().toISOString() };
   let res = await supabase.from("label_product").update(fullPayload).eq("id", productId);
+
+  if (res.error && res.error.message.toLowerCase().includes("column")) {
+    // 006(인쇄 배율/비율) 미적용 시 005(개별 굵기)까지 저장 시도
+    const tier005 = {
+      ...basePayload,
+      label_font_size: style.label_font_size,
+      content_font_size: style.content_font_size,
+      item_line_gap: style.item_line_gap,
+      label_font_weight: style.label_font_weight,
+      content_font_weight: style.content_font_weight,
+      label_height_scale: style.label_height_scale,
+      content_height_scale: style.content_height_scale,
+      item_font_size: style.item_font_size,
+      unit_font_size: style.unit_font_size,
+      qty_font_size: style.qty_font_size,
+      gw_font_size: style.gw_font_size,
+      item_height_scale: style.item_height_scale,
+      unit_height_scale: style.unit_height_scale,
+      qty_height_scale: style.qty_height_scale,
+      gw_height_scale: style.gw_height_scale,
+      item_font_weight: style.item_font_weight,
+      unit_font_weight: style.unit_font_weight,
+      qty_font_weight: style.qty_font_weight,
+      gw_font_weight: style.gw_font_weight,
+      updated_at: new Date().toISOString(),
+    };
+    res = await supabase.from("label_product").update(tier005).eq("id", productId);
+  }
 
   if (res.error && res.error.message.toLowerCase().includes("column")) {
     // 005(개별 굵기) 미적용 시 004(개별 크기/높이)까지 저장 시도
@@ -952,13 +1020,16 @@ export default function SquareLabelMakerPage() {
 
   const localMap = loadLocalStylesMap();
   const managedStyle = managedProduct ? resolveProductStyle(managedProduct, localMap) : createDefaultStyle();
+  const managedMetrics = computeLabelMetrics(managedStyle, PREVIEW_SIZE);
+  const previewStyle = previewProduct ? resolveProductStyle(previewProduct, localMap) : managedStyle;
+  const previewMetrics = computeLabelMetrics(previewStyle, PREVIEW_SIZE);
 
   // 제품 목록 내 특정 제품 필드/서식 수정
   const updateProductInList = (index: number, patch: Partial<ProductItem>) => {
     setProducts((prev) => prev.map((p, idx) => (idx === index ? { ...p, ...patch } : p)));
   };
 
-  // 현재 선택된 제품의 서식만 기본값(26px/40px/24px/100%)으로 복원
+  // 현재 선택된 제품의 서식·비율만 기본값(26px/40px/24px/100%/배율 65%)으로 복원
   const handleResetToDefault = () => {
     setItemLabel("ITEM");
     setUnitLabel("UNIT");
@@ -966,7 +1037,7 @@ export default function SquareLabelMakerPage() {
     setGwLabel("G/W");
     if (managedProduct) {
       updateProductInList(safeManagedIndex, createDefaultStyle());
-      showToast(`[${managedProduct.name}] 서식을 기본값으로 되돌렸습니다 (저장 시 DB 반영).`);
+      showToast(`[${managedProduct.name}] 서식과 인쇄 비율을 기본값으로 되돌렸습니다 (저장 시 DB 반영).`);
     }
   };
 
@@ -1185,16 +1256,18 @@ export default function SquareLabelMakerPage() {
     };
 
     const itemLines = productData.item.split("\n");
+    const { cardHeight } = computeLabelMetrics(style, PREVIEW_SIZE);
 
-    const tableInnerH = PREVIEW_SIZE - 20;
+    const tableInnerH = cardHeight - 20;
     const rowH = {
-      item: Math.round(tableInnerH * 0.455), // 200px
-      unit: Math.round(tableInnerH * 0.192), // 84px
-      qty:  Math.round(tableInnerH * 0.178), // 78px
-      gw:   Math.round(tableInnerH * 0.175), // 77px
+      item: Math.round(tableInnerH * 0.455), // 기본 200px (세로 비율에 맞춰 자동 비례 조정)
+      unit: Math.round(tableInnerH * 0.192), // 기본 84px
+      qty:  Math.round(tableInnerH * 0.178), // 기본 78px
+      gw:   Math.round(tableInnerH * 0.175), // 기본 77px
     };
 
-    const labelFontFamily = "'Roboto', 'Arial', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif";
+    // 숫자(0~9)는 1 아래 바가 있는 IBM Plex Sans 사용, 영문(소문자 'l' 일자) 및 한글은 Roboto/Arial/Malgun Gothic 사용
+    const labelFontFamily = "'IBM Plex Sans', 'Roboto', 'Arial', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif";
 
     const leftCellStyle: React.CSSProperties = {
       border: "1.5px solid #000000",
@@ -2156,24 +2229,185 @@ export default function SquareLabelMakerPage() {
                         }
                       />
                     </div>
+
+                    {/* 인쇄 크기 배율(%) 및 라벨 가로×세로 모양 비율(%) 조절 패널 */}
+                    <div
+                      style={{
+                        padding: "12px",
+                        backgroundColor: "var(--gray-50)",
+                        border: "1px solid var(--gray-200)",
+                        borderRadius: "var(--r-md)",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "10px",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          flexWrap: "wrap",
+                          gap: "6px",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                          <JtIcon name="aspect_ratio" size={18} color="var(--color-accent)" />
+                          <span style={{ fontSize: "13px", fontWeight: 700, color: "var(--neutral-900)" }}>
+                            인쇄 크기 배율 &amp; 라벨 비율
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateProductInList(safeManagedIndex, {
+                              print_scale: DEFAULT_PRINT_SCALE,
+                              label_width_ratio: DEFAULT_LABEL_WIDTH_RATIO,
+                              label_height_ratio: DEFAULT_LABEL_HEIGHT_RATIO,
+                            })
+                          }
+                          className="jt-btn jt-btn-default"
+                          style={{
+                            height: "24px",
+                            padding: "0 8px",
+                            fontSize: "11px",
+                            fontWeight: 600,
+                            borderRadius: "5px",
+                            border: "1px solid var(--gray-300)",
+                            backgroundColor: "var(--neutral-0)",
+                            color: "var(--gray-700)",
+                            cursor: "pointer",
+                          }}
+                        >
+                          1:1 (65%) 복원
+                        </button>
+                      </div>
+
+                      {/* 예상 출력 크기(mm) 안내 배지 */}
+                      <div
+                        style={{
+                          fontSize: "11px",
+                          color: "var(--color-accent-text)",
+                          backgroundColor: "var(--color-accent-bg)",
+                          border: "1px solid var(--color-accent-border)",
+                          padding: "5px 9px",
+                          borderRadius: "var(--r-sm)",
+                          fontWeight: 600,
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                        }}
+                      >
+                        <span>용지 예상 출력 크기</span>
+                        <span className="jt-num">
+                          약 {managedMetrics.approxWidthMm} × {managedMetrics.approxHeightMm} mm
+                        </span>
+                      </div>
+
+                      {/* 1) 전체 인쇄 크기 배율 (%) */}
+                      <StepperControl
+                        icon="zoom_in"
+                        title="인쇄 크기 배율"
+                        value={managedStyle.print_scale}
+                        unit="%"
+                        onDecrease={() =>
+                          updateProductInList(safeManagedIndex, {
+                            print_scale: Math.max(40, managedStyle.print_scale - 5),
+                          })
+                        }
+                        onIncrease={() =>
+                          updateProductInList(safeManagedIndex, {
+                            print_scale: Math.min(120, managedStyle.print_scale + 5),
+                          })
+                        }
+                      />
+
+                      {/* 인쇄 배율 빠른 프리셋 버튼 */}
+                      <div style={{ display: "flex", gap: "4px" }}>
+                        {[50, 65, 80, 100].map((preset) => {
+                          const isActive = managedStyle.print_scale === preset;
+                          return (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => updateProductInList(safeManagedIndex, { print_scale: preset })}
+                              style={{
+                                flex: 1,
+                                height: "26px",
+                                fontSize: "11px",
+                                fontWeight: isActive ? 700 : 600,
+                                borderRadius: "5px",
+                                border: isActive ? "1px solid var(--color-accent)" : "1px solid var(--gray-300)",
+                                backgroundColor: isActive ? "var(--color-accent)" : "var(--neutral-0)",
+                                color: isActive ? "#FFFFFF" : "var(--gray-700)",
+                                cursor: "pointer",
+                              }}
+                            >
+                              {preset === 65 ? "표준 65%" : `${preset}%`}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* 2) 라벨 가로 폭 비율 (%) */}
+                      <StepperControl
+                        icon="width"
+                        title="라벨 가로 비율"
+                        value={managedStyle.label_width_ratio}
+                        unit="%"
+                        onDecrease={() =>
+                          updateProductInList(safeManagedIndex, {
+                            label_width_ratio: Math.max(70, managedStyle.label_width_ratio - 5),
+                          })
+                        }
+                        onIncrease={() =>
+                          updateProductInList(safeManagedIndex, {
+                            label_width_ratio: Math.min(130, managedStyle.label_width_ratio + 5),
+                          })
+                        }
+                      />
+
+                      {/* 3) 라벨 세로 높이 비율 (%) */}
+                      <StepperControl
+                        icon="height"
+                        title="라벨 세로 비율"
+                        value={managedStyle.label_height_ratio}
+                        unit="%"
+                        onDecrease={() =>
+                          updateProductInList(safeManagedIndex, {
+                            label_height_ratio: Math.max(70, managedStyle.label_height_ratio - 5),
+                          })
+                        }
+                        onIncrease={() =>
+                          updateProductInList(safeManagedIndex, {
+                            label_height_ratio: Math.min(130, managedStyle.label_height_ratio + 5),
+                          })
+                        }
+                      />
+                    </div>
                   </div>
                 </div>
 
                 {/* [우측 실시간 1:1 미리보기 및 실제 인쇄 대상 영역] */}
                 <div
                   style={{
-                    flex: "0 0 auto",
+                    flex: "1 1 460px",
+                    minWidth: 0,
                     display: "flex",
                     flexDirection: "column",
                     alignItems: "center",
                     margin: "0 auto",
+                    overflowX: "auto",
                   }}
                 >
                   {/* 미리보기 상단 안내 (인쇄 시 숨김) */}
                   <div
                     className="no-print"
                     style={{
-                      width: `${PREVIEW_SIZE}px`,
+                      width: `${previewMetrics.cardWidth}px`,
+                      minWidth: "340px",
+                      maxWidth: "100%",
                       marginBottom: "10px",
                       display: "flex",
                       justifyContent: "space-between",
@@ -2192,7 +2426,11 @@ export default function SquareLabelMakerPage() {
                       }}
                     >
                       <JtIcon name="straighten" size={18} color="var(--gray-600)" />
-                      <span>실물 서식 1:1 정사각형 미리보기 (인쇄 기준)</span>
+                      <span>
+                        {previewMetrics.widthRatio === 100 && previewMetrics.heightRatio === 100
+                          ? `실물 서식 1:1 정사각형 미리보기 (인쇄 ${previewMetrics.printScale}%)`
+                          : `실물 서식 ${previewMetrics.widthRatio}%×${previewMetrics.heightRatio}% 미리보기 (인쇄 ${previewMetrics.printScale}%)`}
+                      </span>
                     </span>
 
                     {isHoveringOtherProduct && previewProduct ? (
@@ -2240,21 +2478,26 @@ export default function SquareLabelMakerPage() {
                     <div className="print-label-wrapper" style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
                       <div
                         className="square-label-card"
-                        style={{
-                          width: `${PREVIEW_SIZE}px`,
-                          height: `${PREVIEW_SIZE}px`,
-                          backgroundColor: "#ffffff",
-                          padding: "10px",
-                          borderRadius: "var(--r-sm)",
-                          border: isHoveringOtherProduct ? "1.5px solid var(--color-accent)" : "1px solid var(--gray-200)",
-                          boxShadow: "var(--shadow-2)",
-                          position: "relative",
-                          display: "flex",
-                          flexDirection: "column",
-                          justifyContent: "center",
-                          boxSizing: "border-box",
-                          transition: "border-color 160ms ease",
-                        }}
+                        style={
+                          {
+                            width: `${previewMetrics.cardWidth}px`,
+                            height: `${previewMetrics.cardHeight}px`,
+                            "--label-card-w": `${previewMetrics.cardWidth}px`,
+                            "--label-card-h": `${previewMetrics.cardHeight}px`,
+                            "--print-zoom": `${previewMetrics.printZoom}`,
+                            backgroundColor: "#ffffff",
+                            padding: "10px",
+                            borderRadius: "var(--r-sm)",
+                            border: isHoveringOtherProduct ? "1.5px solid var(--color-accent)" : "1px solid var(--gray-200)",
+                            boxShadow: "var(--shadow-2)",
+                            position: "relative",
+                            display: "flex",
+                            flexDirection: "column",
+                            justifyContent: "center",
+                            boxSizing: "border-box",
+                            transition: "border-color 160ms ease, width 160ms ease, height 160ms ease",
+                          } as React.CSSProperties
+                        }
                       >
                         {previewProduct &&
                           renderLabelContent(previewProduct, {
@@ -2267,16 +2510,21 @@ export default function SquareLabelMakerPage() {
                       <div
                         className="no-print"
                         style={{
-                          width: `${PREVIEW_SIZE}px`,
+                          width: `${previewMetrics.cardWidth}px`,
+                          minWidth: "340px",
+                          maxWidth: "100%",
                           marginTop: "8px",
                           fontSize: "12px",
                           color: "var(--gray-500)",
                           display: "flex",
                           justifyContent: "space-between",
+                          gap: "8px",
                         }}
                       >
                         <span>좌측 항목명(ITEM 등)도 클릭해서 수정 가능</span>
-                        <span>수정 후 [변경사항 저장] 클릭</span>
+                        <span>
+                          예상 인쇄 약 {previewMetrics.approxWidthMm}×{previewMetrics.approxHeightMm}mm · [변경사항 저장]
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -2450,13 +2698,14 @@ export default function SquareLabelMakerPage() {
                     marginBottom: "10px",
                   }}
                 >
-                  실물 서식 라벨 인쇄 규격 (460px × 460px 기준)
+                  실물 서식 라벨 인쇄 규격 ({managedMetrics.cardWidth}px × {managedMetrics.cardHeight}px · 인쇄 배율{" "}
+                  {managedMetrics.printScale}% · 약 {managedMetrics.approxWidthMm}×{managedMetrics.approxHeightMm}mm)
                 </span>
 
                 <div
                   style={{
-                    width: `${PREVIEW_SIZE}px`,
-                    height: `${PREVIEW_SIZE}px`,
+                    width: `${managedMetrics.cardWidth}px`,
+                    height: `${managedMetrics.cardHeight}px`,
                     backgroundColor: "#ffffff",
                     borderRadius: "var(--r-sm)",
                     padding: "10px",
@@ -2484,7 +2733,9 @@ export default function SquareLabelMakerPage() {
                       }}
                     >
                       <JtIcon name="straighten" size={14} />
-                      <span>실물 서식 출력 경계선 (1:1 정사각형 규격)</span>
+                      <span>
+                        실물 서식 출력 경계선 ({managedMetrics.widthRatio}%×{managedMetrics.heightRatio}% 비율 규격)
+                      </span>
                     </span>
                   )}
 

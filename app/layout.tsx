@@ -39,6 +39,12 @@ export default function RootLayout({
           rel="stylesheet"
         />
 
+        {/* 라벨 숫자(0~9) 전용 고화질 웹폰트: 숫자 '1' 하단 바(밑받침) 표시 + 영문 소문자 'l' 보호 */}
+        <link
+          href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;700&text=0123456789&display=swap"
+          rel="stylesheet"
+        />
+
         {/* 제니트리 표준 아이콘: Google Material Symbols Rounded */}
         <link
           rel="stylesheet"
@@ -313,13 +319,13 @@ export default function RootLayout({
               }
 
               .square-label-card {
-                width: 460px !important;
-                height: 460px !important;
-                min-width: 460px !important;
-                min-height: 460px !important;
-                max-width: 460px !important;
-                max-height: 460px !important;
-                zoom: 0.65 !important;
+                width: var(--label-card-w, 460px) !important;
+                height: var(--label-card-h, 460px) !important;
+                min-width: var(--label-card-w, 460px) !important;
+                min-height: var(--label-card-h, 460px) !important;
+                max-width: var(--label-card-w, 460px) !important;
+                max-height: var(--label-card-h, 460px) !important;
+                zoom: var(--print-zoom, 0.65) !important;
                 margin: 0 !important;
                 padding: 10px !important;
                 box-shadow: none !important;
