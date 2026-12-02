@@ -309,6 +309,12 @@ export default function RootLayout({
                 text-align: left !important;
               }
 
+              .sticky-preview-panel {
+                position: static !important;
+                top: auto !important;
+                width: 100% !important;
+              }
+
               .print-label-wrapper {
                 display: block !important;
                 align-items: flex-start !important;

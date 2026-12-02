@@ -14,6 +14,11 @@ const DEFAULT_CONTENT_HEIGHT_SCALE = 100;
 const DEFAULT_PRINT_SCALE = 65; // 인쇄 시 전체 출력 배율 (%, 기본 65% ≈ 80mm)
 const DEFAULT_LABEL_WIDTH_RATIO = 100; // 라벨 가로 폭 비율 (%, 기본 100% = 460px)
 const DEFAULT_LABEL_HEIGHT_RATIO = 100; // 라벨 세로 높이 비율 (%, 기본 100% = 460px)
+const DEFAULT_COL_LABEL_WIDTH_RATIO = 23.4; // 표 좌측 항목명 칸 너비 비율 (%, 기본 23.4%)
+const DEFAULT_ROW_ITEM_HEIGHT_RATIO = 45.5; // 표 1행(ITEM) 칸 높이 비중 (기본 45.5%)
+const DEFAULT_ROW_UNIT_HEIGHT_RATIO = 19.2; // 표 2행(UNIT) 칸 높이 비중 (기본 19.2%)
+const DEFAULT_ROW_QTY_HEIGHT_RATIO = 17.8;  // 표 3행(Q'TY) 칸 높이 비중 (기본 17.8%)
+const DEFAULT_ROW_GW_HEIGHT_RATIO = 17.5;   // 표 4행(G/W) 칸 높이 비중 (기본 17.5%)
 
 // 글자 굵기 선택 옵션 (4단계)
 const FONT_WEIGHT_OPTIONS = [
@@ -67,6 +72,11 @@ interface ProductItem {
   print_scale?: number;
   label_width_ratio?: number;
   label_height_ratio?: number;
+  col_label_width_ratio?: number;
+  row_item_height_ratio?: number;
+  row_unit_height_ratio?: number;
+  row_qty_height_ratio?: number;
+  row_gw_height_ratio?: number;
   created_at?: string;
 }
 
@@ -94,6 +104,11 @@ interface ProductStyle {
   print_scale: number;
   label_width_ratio: number;
   label_height_ratio: number;
+  col_label_width_ratio: number;
+  row_item_height_ratio: number;
+  row_unit_height_ratio: number;
+  row_qty_height_ratio: number;
+  row_gw_height_ratio: number;
 }
 
 // 기본 표준 서식 생성 헬퍼
@@ -121,6 +136,11 @@ function createDefaultStyle(): ProductStyle {
     print_scale: DEFAULT_PRINT_SCALE,
     label_width_ratio: DEFAULT_LABEL_WIDTH_RATIO,
     label_height_ratio: DEFAULT_LABEL_HEIGHT_RATIO,
+    col_label_width_ratio: DEFAULT_COL_LABEL_WIDTH_RATIO,
+    row_item_height_ratio: DEFAULT_ROW_ITEM_HEIGHT_RATIO,
+    row_unit_height_ratio: DEFAULT_ROW_UNIT_HEIGHT_RATIO,
+    row_qty_height_ratio: DEFAULT_ROW_QTY_HEIGHT_RATIO,
+    row_gw_height_ratio: DEFAULT_ROW_GW_HEIGHT_RATIO,
   };
 }
 
@@ -222,6 +242,46 @@ function resolveProductStyle(product: ProductItem, localMap: Record<string, Prod
     print_scale: product.print_scale ?? localStyle?.print_scale ?? DEFAULT_PRINT_SCALE,
     label_width_ratio: product.label_width_ratio ?? localStyle?.label_width_ratio ?? DEFAULT_LABEL_WIDTH_RATIO,
     label_height_ratio: product.label_height_ratio ?? localStyle?.label_height_ratio ?? DEFAULT_LABEL_HEIGHT_RATIO,
+    col_label_width_ratio:
+      Number(product.col_label_width_ratio ?? localStyle?.col_label_width_ratio ?? DEFAULT_COL_LABEL_WIDTH_RATIO) ||
+      DEFAULT_COL_LABEL_WIDTH_RATIO,
+    row_item_height_ratio:
+      Number(product.row_item_height_ratio ?? localStyle?.row_item_height_ratio ?? DEFAULT_ROW_ITEM_HEIGHT_RATIO) ||
+      DEFAULT_ROW_ITEM_HEIGHT_RATIO,
+    row_unit_height_ratio:
+      Number(product.row_unit_height_ratio ?? localStyle?.row_unit_height_ratio ?? DEFAULT_ROW_UNIT_HEIGHT_RATIO) ||
+      DEFAULT_ROW_UNIT_HEIGHT_RATIO,
+    row_qty_height_ratio:
+      Number(product.row_qty_height_ratio ?? localStyle?.row_qty_height_ratio ?? DEFAULT_ROW_QTY_HEIGHT_RATIO) ||
+      DEFAULT_ROW_QTY_HEIGHT_RATIO,
+    row_gw_height_ratio:
+      Number(product.row_gw_height_ratio ?? localStyle?.row_gw_height_ratio ?? DEFAULT_ROW_GW_HEIGHT_RATIO) ||
+      DEFAULT_ROW_GW_HEIGHT_RATIO,
+  };
+}
+
+// 라벨 표 내부의 열(좌우) 너비와 행(1~4번) 높이 비율을 합계 100% 기준으로 계산하는 헬퍼
+function computeTableCellRatios(style: ProductStyle) {
+  const colLabelWidth = Math.min(40, Math.max(14, Number(style.col_label_width_ratio) || DEFAULT_COL_LABEL_WIDTH_RATIO));
+  const colContentWidth = Number((100 - colLabelWidth).toFixed(1));
+
+  const wItem = Math.max(5, Number(style.row_item_height_ratio) || DEFAULT_ROW_ITEM_HEIGHT_RATIO);
+  const wUnit = Math.max(5, Number(style.row_unit_height_ratio) || DEFAULT_ROW_UNIT_HEIGHT_RATIO);
+  const wQty = Math.max(5, Number(style.row_qty_height_ratio) || DEFAULT_ROW_QTY_HEIGHT_RATIO);
+  const wGw = Math.max(5, Number(style.row_gw_height_ratio) || DEFAULT_ROW_GW_HEIGHT_RATIO);
+  const totalWeight = wItem + wUnit + wQty + wGw;
+
+  return {
+    colLabelWidth,
+    colContentWidth,
+    itemRatio: wItem / totalWeight,
+    unitRatio: wUnit / totalWeight,
+    qtyRatio: wQty / totalWeight,
+    gwRatio: wGw / totalWeight,
+    itemPct: Math.round((wItem / totalWeight) * 100),
+    unitPct: Math.round((wUnit / totalWeight) * 100),
+    qtyPct: Math.round((wQty / totalWeight) * 100),
+    gwPct: Math.round((wGw / totalWeight) * 100),
   };
 }
 
@@ -258,6 +318,37 @@ async function updateProductInSupabaseSafe(
 ) {
   const fullPayload = { ...basePayload, ...style, updated_at: new Date().toISOString() };
   let res = await supabase.from("label_product").update(fullPayload).eq("id", productId);
+
+  if (res.error && res.error.message.toLowerCase().includes("column")) {
+    // 007(표 칸 비율) 미적용 시 006(인쇄 배율/비율)까지 저장 시도
+    const tier006 = {
+      ...basePayload,
+      label_font_size: style.label_font_size,
+      content_font_size: style.content_font_size,
+      item_line_gap: style.item_line_gap,
+      label_font_weight: style.label_font_weight,
+      content_font_weight: style.content_font_weight,
+      label_height_scale: style.label_height_scale,
+      content_height_scale: style.content_height_scale,
+      item_font_size: style.item_font_size,
+      unit_font_size: style.unit_font_size,
+      qty_font_size: style.qty_font_size,
+      gw_font_size: style.gw_font_size,
+      item_height_scale: style.item_height_scale,
+      unit_height_scale: style.unit_height_scale,
+      qty_height_scale: style.qty_height_scale,
+      gw_height_scale: style.gw_height_scale,
+      item_font_weight: style.item_font_weight,
+      unit_font_weight: style.unit_font_weight,
+      qty_font_weight: style.qty_font_weight,
+      gw_font_weight: style.gw_font_weight,
+      print_scale: style.print_scale,
+      label_width_ratio: style.label_width_ratio,
+      label_height_ratio: style.label_height_ratio,
+      updated_at: new Date().toISOString(),
+    };
+    res = await supabase.from("label_product").update(tier006).eq("id", productId);
+  }
 
   if (res.error && res.error.message.toLowerCase().includes("column")) {
     // 006(인쇄 배율/비율) 미적용 시 005(개별 굵기)까지 저장 시도
@@ -941,6 +1032,7 @@ export default function SquareLabelMakerPage() {
 
   // 제품 목록 및 통합 단일 편집 상태
   const [products, setProducts] = useState<ProductItem[]>(DEFAULT_PRESETS);
+  const [productSearchQuery, setProductSearchQuery] = useState<string>("");
   const [managedProductIndex, setManagedProductIndex] = useState<number>(0);
   const [contentTarget, setContentTarget] = useState<ContentTargetKey>("all");
   const [hoveredProductIndex, setHoveredProductIndex] = useState<number | null>(null);
@@ -1021,8 +1113,22 @@ export default function SquareLabelMakerPage() {
   const localMap = loadLocalStylesMap();
   const managedStyle = managedProduct ? resolveProductStyle(managedProduct, localMap) : createDefaultStyle();
   const managedMetrics = computeLabelMetrics(managedStyle, PREVIEW_SIZE);
+  const managedCellRatios = computeTableCellRatios(managedStyle);
   const previewStyle = previewProduct ? resolveProductStyle(previewProduct, localMap) : managedStyle;
   const previewMetrics = computeLabelMetrics(previewStyle, PREVIEW_SIZE);
+
+  // 검색어로 제품 목록 필터링 (원본 인덱스를 함께 보존해 선택/호버 시 인덱스 어긋남 방지)
+  const trimmedSearch = productSearchQuery.trim().toLowerCase();
+  const filteredProductEntries = products
+    .map((product, originalIndex) => ({ product, originalIndex }))
+    .filter(({ product }) => {
+      if (!trimmedSearch) return true;
+      return (
+        product.name.toLowerCase().includes(trimmedSearch) ||
+        product.item.toLowerCase().includes(trimmedSearch) ||
+        product.unit.toLowerCase().includes(trimmedSearch)
+      );
+    });
 
   // 제품 목록 내 특정 제품 필드/서식 수정
   const updateProductInList = (index: number, patch: Partial<ProductItem>) => {
@@ -1257,13 +1363,14 @@ export default function SquareLabelMakerPage() {
 
     const itemLines = productData.item.split("\n");
     const { cardHeight } = computeLabelMetrics(style, PREVIEW_SIZE);
+    const cellRatios = computeTableCellRatios(style);
 
     const tableInnerH = cardHeight - 20;
     const rowH = {
-      item: Math.round(tableInnerH * 0.455), // 기본 200px (세로 비율에 맞춰 자동 비례 조정)
-      unit: Math.round(tableInnerH * 0.192), // 기본 84px
-      qty:  Math.round(tableInnerH * 0.178), // 기본 78px
-      gw:   Math.round(tableInnerH * 0.175), // 기본 77px
+      item: Math.round(tableInnerH * cellRatios.itemRatio), // 기본 200px (세로 비율·칸 비율에 맞춰 자동 조정)
+      unit: Math.round(tableInnerH * cellRatios.unitRatio), // 기본 84px
+      qty:  Math.round(tableInnerH * cellRatios.qtyRatio),  // 기본 78px
+      gw:   Math.round(tableInnerH * cellRatios.gwRatio),   // 기본 77px
     };
 
     // 숫자(0~9)는 1 아래 바가 있는 IBM Plex Sans 사용, 영문(소문자 'l' 일자) 및 한글은 Roboto/Arial/Malgun Gothic 사용
@@ -1326,8 +1433,8 @@ export default function SquareLabelMakerPage() {
         }}
       >
         <colgroup>
-          <col style={{ width: "23.4%" }} />
-          <col style={{ width: "76.6%" }} />
+          <col style={{ width: `${cellRatios.colLabelWidth}%` }} />
+          <col style={{ width: `${cellRatios.colContentWidth}%` }} />
         </colgroup>
 
         <tbody>
@@ -1661,7 +1768,7 @@ export default function SquareLabelMakerPage() {
         <main
           style={{
             flex: 1,
-            maxWidth: "1360px",
+            maxWidth: "1440px",
             width: "100%",
             margin: "0 auto",
             padding: "24px",
@@ -1737,17 +1844,22 @@ export default function SquareLabelMakerPage() {
               flexWrap: "wrap",
             }}
           >
-            {/* [좌측 목록 사이드바]: 등록된 제품 목록 (인쇄 시 숨김) */}
+            {/* [좌측 목록 사이드바]: 등록된 제품 목록 (높이 고정·스크롤 + 검색, 인쇄 시 숨김) */}
             <aside
               className="no-print"
               style={{
-                flex: "0 0 260px",
-                minWidth: "230px",
+                flex: "0 0 270px",
+                minWidth: "240px",
+                position: "sticky",
+                top: "20px",
+                alignSelf: "flex-start",
                 backgroundColor: "var(--color-bg-container)",
                 borderRadius: "var(--r-lg)",
                 border: "1px solid var(--color-border)",
                 boxShadow: "var(--shadow-1)",
                 padding: "16px",
+                display: "flex",
+                flexDirection: "column",
               }}
             >
               <div
@@ -1765,66 +1877,177 @@ export default function SquareLabelMakerPage() {
               >
                 <span>등록된 제품 목록</span>
                 <span className="jt-num" style={{ fontSize: "12px", color: "var(--gray-500)" }}>
-                  총 {products.length}개
+                  {trimmedSearch
+                    ? `검색 ${filteredProductEntries.length} / ${products.length}개`
+                    : `총 ${products.length}개`}
                 </span>
               </div>
 
-              <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                {products.map((product, idx) => {
-                  const isActive = idx === safeManagedIndex;
-                  const isHovered = idx === hoveredProductIndex;
-                  const pStyle = resolveProductStyle(product, localMap);
-                  return (
+              {/* 제품 실시간 검색 입력창 */}
+              <div
+                style={{
+                  position: "relative",
+                  marginBottom: "10px",
+                  display: "flex",
+                  alignItems: "center",
+                }}
+              >
+                <span
+                  style={{
+                    position: "absolute",
+                    left: "10px",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    pointerEvents: "none",
+                  }}
+                >
+                  <JtIcon name="search" size={16} color="var(--gray-500)" />
+                </span>
+                <input
+                  type="text"
+                  value={productSearchQuery}
+                  onChange={(e) => setProductSearchQuery(e.target.value)}
+                  placeholder="제품명·품명 검색..."
+                  className="jt-input"
+                  style={{
+                    width: "100%",
+                    height: "34px",
+                    paddingLeft: "32px",
+                    paddingRight: productSearchQuery ? "28px" : "10px",
+                    fontSize: "12px",
+                    borderRadius: "var(--r-md)",
+                    border: "1px solid var(--gray-300)",
+                    backgroundColor: "var(--gray-50)",
+                    color: "var(--neutral-900)",
+                  }}
+                />
+                {productSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setProductSearchQuery("")}
+                    title="검색어 지우기"
+                    style={{
+                      position: "absolute",
+                      right: "6px",
+                      width: "22px",
+                      height: "22px",
+                      border: "none",
+                      backgroundColor: "transparent",
+                      color: "var(--gray-500)",
+                      cursor: "pointer",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      borderRadius: "4px",
+                    }}
+                  >
+                    <JtIcon name="close" size={15} />
+                  </button>
+                )}
+              </div>
+
+              {/* 내부 스크롤 가능한 제품 목록 영역 */}
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "6px",
+                  maxHeight: "min(520px, calc(100vh - 240px))",
+                  minHeight: "200px",
+                  overflowY: "auto",
+                  paddingRight: "4px",
+                }}
+              >
+                {filteredProductEntries.length > 0 ? (
+                  filteredProductEntries.map(({ product, originalIndex }) => {
+                    const isActive = originalIndex === safeManagedIndex;
+                    const isHovered = originalIndex === hoveredProductIndex;
+                    const pStyle = resolveProductStyle(product, localMap);
+                    return (
+                      <button
+                        key={product.id || originalIndex}
+                        type="button"
+                        onClick={() => setManagedProductIndex(originalIndex)}
+                        onMouseEnter={() => setHoveredProductIndex(originalIndex)}
+                        onMouseLeave={() => setHoveredProductIndex(null)}
+                        className="jt-btn"
+                        style={{
+                          width: "100%",
+                          textAlign: "left",
+                          padding: "10px 12px",
+                          borderRadius: "var(--r-md)",
+                          border: isActive
+                            ? "1.5px solid var(--color-accent)"
+                            : isHovered
+                            ? "1.5px solid var(--color-accent-hover)"
+                            : "1px solid transparent",
+                          backgroundColor: isActive
+                            ? "var(--color-accent-bg)"
+                            : isHovered
+                            ? "#F3F6FE"
+                            : "var(--gray-50)",
+                          cursor: "pointer",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: "4px",
+                          flexShrink: 0,
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: "13px",
+                            fontWeight: isActive ? 700 : 600,
+                            color: isActive ? "var(--color-accent-text)" : "var(--neutral-900)",
+                            lineHeight: 1.35,
+                          }}
+                        >
+                          {product.name}
+                        </div>
+                        <div
+                          className="jt-num"
+                          style={{
+                            fontSize: "11px",
+                            color: isActive ? "var(--color-accent)" : "var(--gray-500)",
+                          }}
+                        >
+                          항목 {pStyle.label_font_size}px · 내용 {pStyle.item_font_size}px
+                        </div>
+                      </button>
+                    );
+                  })
+                ) : (
+                  <div
+                    style={{
+                      padding: "24px 12px",
+                      textAlign: "center",
+                      color: "var(--gray-500)",
+                      fontSize: "12px",
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      gap: "8px",
+                    }}
+                  >
+                    <span>&ldquo;{productSearchQuery}&rdquo; 검색 결과가 없습니다.</span>
                     <button
-                      key={product.id || idx}
                       type="button"
-                      onClick={() => setManagedProductIndex(idx)}
-                      onMouseEnter={() => setHoveredProductIndex(idx)}
-                      onMouseLeave={() => setHoveredProductIndex(null)}
-                      className="jt-btn"
+                      onClick={() => setProductSearchQuery("")}
                       style={{
-                        width: "100%",
-                        textAlign: "left",
-                        padding: "10px 12px",
-                        borderRadius: "var(--r-md)",
-                        border: isActive
-                          ? "1.5px solid var(--color-accent)"
-                          : isHovered
-                          ? "1.5px solid var(--color-accent-hover)"
-                          : "1px solid transparent",
-                        backgroundColor: isActive
-                          ? "var(--color-accent-bg)"
-                          : isHovered
-                          ? "#F3F6FE"
-                          : "var(--gray-50)",
+                        height: "28px",
+                        padding: "0 10px",
+                        fontSize: "11px",
+                        fontWeight: 600,
+                        borderRadius: "6px",
+                        border: "1px solid var(--gray-300)",
+                        backgroundColor: "var(--neutral-0)",
+                        color: "var(--neutral-800)",
                         cursor: "pointer",
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: "4px",
                       }}
                     >
-                      <div
-                        style={{
-                          fontSize: "13px",
-                          fontWeight: isActive ? 700 : 600,
-                          color: isActive ? "var(--color-accent-text)" : "var(--neutral-900)",
-                          lineHeight: 1.35,
-                        }}
-                      >
-                        {product.name}
-                      </div>
-                      <div
-                        className="jt-num"
-                        style={{
-                          fontSize: "11px",
-                          color: isActive ? "var(--color-accent)" : "var(--gray-500)",
-                        }}
-                      >
-                        항목 {pStyle.label_font_size}px · 내용 {pStyle.item_font_size}px
-                      </div>
+                      전체 목록 보기
                     </button>
-                  );
-                })}
+                  </div>
+                )}
               </div>
 
               {isLoadingProducts && (
@@ -1977,7 +2200,7 @@ export default function SquareLabelMakerPage() {
                 {/* [중앙 편집 폼 영역 - 인쇄 시 숨김] */}
                 <div
                   className="no-print"
-                  style={{ flex: "1 1 380px", display: "flex", flexDirection: "column", gap: "14px" }}
+                  style={{ flex: "1 1 340px", display: "flex", flexDirection: "column", gap: "14px" }}
                 >
                   <div>
                     <label
@@ -2386,19 +2609,215 @@ export default function SquareLabelMakerPage() {
                         }
                       />
                     </div>
+
+                    {/* 표 내부 칸 비율 조절 패널 (텍스트 크기·높이는 그대로 두고 칸 경계선 비율만 조절) */}
+                    <div
+                      style={{
+                        padding: "12px",
+                        backgroundColor: "var(--gray-50)",
+                        border: "1px solid var(--gray-200)",
+                        borderRadius: "var(--r-md)",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "10px",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          flexWrap: "wrap",
+                          gap: "6px",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                          <JtIcon name="grid_on" size={18} color="var(--color-accent)" />
+                          <span style={{ fontSize: "13px", fontWeight: 700, color: "var(--neutral-900)" }}>
+                            표 내부 칸 비율 (텍스트 크기 유지)
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateProductInList(safeManagedIndex, {
+                              col_label_width_ratio: DEFAULT_COL_LABEL_WIDTH_RATIO,
+                              row_item_height_ratio: DEFAULT_ROW_ITEM_HEIGHT_RATIO,
+                              row_unit_height_ratio: DEFAULT_ROW_UNIT_HEIGHT_RATIO,
+                              row_qty_height_ratio: DEFAULT_ROW_QTY_HEIGHT_RATIO,
+                              row_gw_height_ratio: DEFAULT_ROW_GW_HEIGHT_RATIO,
+                            })
+                          }
+                          className="jt-btn jt-btn-default"
+                          style={{
+                            height: "24px",
+                            padding: "0 8px",
+                            fontSize: "11px",
+                            fontWeight: 600,
+                            borderRadius: "5px",
+                            border: "1px solid var(--gray-300)",
+                            backgroundColor: "var(--neutral-0)",
+                            color: "var(--gray-700)",
+                            cursor: "pointer",
+                          }}
+                        >
+                          칸 비율 복원
+                        </button>
+                      </div>
+
+                      <div
+                        style={{
+                          fontSize: "11px",
+                          color: "var(--gray-600)",
+                          backgroundColor: "var(--neutral-0)",
+                          border: "1px solid var(--gray-200)",
+                          padding: "5px 9px",
+                          borderRadius: "var(--r-sm)",
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                        }}
+                      >
+                        <span>좌측 항목 칸 : 우측 내용 칸</span>
+                        <span className="jt-num" style={{ fontWeight: 700, color: "var(--color-accent-text)" }}>
+                          {managedCellRatios.colLabelWidth}% : {managedCellRatios.colContentWidth}%
+                        </span>
+                      </div>
+
+                      {/* 좌우 칸 너비 비율 (%) */}
+                      <div
+                        onMouseEnter={() => setHoveredEditField("labels")}
+                        onMouseLeave={() => setHoveredEditField(null)}
+                      >
+                        <StepperControl
+                          icon="view_column"
+                          title="좌측 항목 칸 너비"
+                          value={managedCellRatios.colLabelWidth}
+                          unit="%"
+                          onDecrease={() =>
+                            updateProductInList(safeManagedIndex, {
+                              col_label_width_ratio: Math.max(
+                                14,
+                                Math.ceil(managedStyle.col_label_width_ratio) - 1
+                              ),
+                            })
+                          }
+                          onIncrease={() =>
+                            updateProductInList(safeManagedIndex, {
+                              col_label_width_ratio: Math.min(
+                                40,
+                                Math.floor(managedStyle.col_label_width_ratio) + 1
+                              ),
+                            })
+                          }
+                        />
+                      </div>
+
+                      {/* 위아래 4개 행 칸 높이 비율 (합계 자동 100% 맞춤) */}
+                      <div
+                        onMouseEnter={() => setHoveredEditField("item")}
+                        onMouseLeave={() => setHoveredEditField(null)}
+                      >
+                        <StepperControl
+                          icon="table_rows"
+                          title="1행 (ITEM) 칸 높이"
+                          value={managedCellRatios.itemPct}
+                          unit="%"
+                          onDecrease={() =>
+                            updateProductInList(safeManagedIndex, {
+                              row_item_height_ratio: Math.max(8, Math.round(managedStyle.row_item_height_ratio) - 2),
+                            })
+                          }
+                          onIncrease={() =>
+                            updateProductInList(safeManagedIndex, {
+                              row_item_height_ratio: Math.min(120, Math.round(managedStyle.row_item_height_ratio) + 2),
+                            })
+                          }
+                        />
+                      </div>
+
+                      <div
+                        onMouseEnter={() => setHoveredEditField("unit")}
+                        onMouseLeave={() => setHoveredEditField(null)}
+                      >
+                        <StepperControl
+                          icon="table_rows"
+                          title="2행 (UNIT) 칸 높이"
+                          value={managedCellRatios.unitPct}
+                          unit="%"
+                          onDecrease={() =>
+                            updateProductInList(safeManagedIndex, {
+                              row_unit_height_ratio: Math.max(6, Math.round(managedStyle.row_unit_height_ratio) - 2),
+                            })
+                          }
+                          onIncrease={() =>
+                            updateProductInList(safeManagedIndex, {
+                              row_unit_height_ratio: Math.min(80, Math.round(managedStyle.row_unit_height_ratio) + 2),
+                            })
+                          }
+                        />
+                      </div>
+
+                      <div
+                        onMouseEnter={() => setHoveredEditField("qty")}
+                        onMouseLeave={() => setHoveredEditField(null)}
+                      >
+                        <StepperControl
+                          icon="table_rows"
+                          title="3행 (Q'TY) 칸 높이"
+                          value={managedCellRatios.qtyPct}
+                          unit="%"
+                          onDecrease={() =>
+                            updateProductInList(safeManagedIndex, {
+                              row_qty_height_ratio: Math.max(6, Math.round(managedStyle.row_qty_height_ratio) - 2),
+                            })
+                          }
+                          onIncrease={() =>
+                            updateProductInList(safeManagedIndex, {
+                              row_qty_height_ratio: Math.min(80, Math.round(managedStyle.row_qty_height_ratio) + 2),
+                            })
+                          }
+                        />
+                      </div>
+
+                      <div
+                        onMouseEnter={() => setHoveredEditField("gw")}
+                        onMouseLeave={() => setHoveredEditField(null)}
+                      >
+                        <StepperControl
+                          icon="table_rows"
+                          title="4행 (G/W) 칸 높이"
+                          value={managedCellRatios.gwPct}
+                          unit="%"
+                          onDecrease={() =>
+                            updateProductInList(safeManagedIndex, {
+                              row_gw_height_ratio: Math.max(6, Math.round(managedStyle.row_gw_height_ratio) - 2),
+                            })
+                          }
+                          onIncrease={() =>
+                            updateProductInList(safeManagedIndex, {
+                              row_gw_height_ratio: Math.min(80, Math.round(managedStyle.row_gw_height_ratio) + 2),
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                {/* [우측 실시간 1:1 미리보기 및 실제 인쇄 대상 영역] */}
+                {/* [우측 실시간 1:1 미리보기 및 실제 인쇄 대상 영역 — 스크롤 시 화면 오른쪽에 계속 고정 표시] */}
                 <div
+                  className="sticky-preview-panel"
                   style={{
-                    flex: "1 1 460px",
-                    minWidth: 0,
+                    flex: "0 0 auto",
+                    position: "sticky",
+                    top: "20px",
+                    alignSelf: "flex-start",
                     display: "flex",
                     flexDirection: "column",
                     alignItems: "center",
                     margin: "0 auto",
-                    overflowX: "auto",
                   }}
                 >
                   {/* 미리보기 상단 안내 (인쇄 시 숨김) */}
