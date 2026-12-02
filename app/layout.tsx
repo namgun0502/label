@@ -273,12 +273,15 @@ export default function RootLayout({
                 padding: 0 !important;
                 margin: 0 !important;
                 width: 100% !important;
-                height: 100% !important;
+                height: auto !important;
+                min-height: 0 !important;
+                overflow: visible !important;
               }
 
               .app-root {
                 background-color: #ffffff !important;
-                min-height: auto !important;
+                min-height: 0 !important;
+                height: auto !important;
                 display: block !important;
                 margin: 0 !important;
                 padding: 0 !important;
@@ -290,6 +293,8 @@ export default function RootLayout({
                 padding: 0 !important;
                 max-width: 100% !important;
                 width: 100% !important;
+                height: auto !important;
+                min-height: 0 !important;
                 background-color: #ffffff !important;
               }
 
@@ -299,6 +304,12 @@ export default function RootLayout({
                 margin: 0 !important;
                 padding: 0 !important;
                 width: 100% !important;
+                height: auto !important;
+                min-height: 0 !important;
+                border: none !important;
+                box-shadow: none !important;
+                border-radius: 0 !important;
+                background-color: #ffffff !important;
               }
 
               .print-container {
@@ -306,6 +317,7 @@ export default function RootLayout({
                 margin: 0 !important;
                 padding: 0 !important;
                 width: 100% !important;
+                height: auto !important;
                 text-align: left !important;
               }
 
@@ -313,6 +325,9 @@ export default function RootLayout({
                 position: static !important;
                 top: auto !important;
                 width: 100% !important;
+                height: auto !important;
+                margin: 0 !important;
+                padding: 0 !important;
               }
 
               .print-label-wrapper {
@@ -321,6 +336,7 @@ export default function RootLayout({
                 margin: 0 !important;
                 padding: 0 !important;
                 width: auto !important;
+                height: auto !important;
                 text-align: left !important;
               }
 
@@ -337,15 +353,12 @@ export default function RootLayout({
                 box-shadow: none !important;
                 border: none !important;
                 border-radius: 0 !important;
-                page-break-after: always !important;
-                break-after: page !important;
-                box-sizing: border-box !important;
-                display: block !important;
-              }
-
-              .square-label-card:last-child {
+                page-break-inside: avoid !important;
+                break-inside: avoid !important;
                 page-break-after: avoid !important;
                 break-after: avoid !important;
+                box-sizing: border-box !important;
+                display: block !important;
               }
 
               .square-label-table {
